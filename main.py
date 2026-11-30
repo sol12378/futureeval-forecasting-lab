@@ -33,6 +33,7 @@ from forecast_config import (
     unpriced_models,
 )
 from api_keys import KeyPool, configured_key_order
+import spend_pacing
 
 import dotenv
 
@@ -719,6 +720,42 @@ class FallTemplateBot2026(ForecastBot):
 _FORECASTER: contextvars.ContextVar[str] = contextvars.ContextVar("forecaster", default="claude")
 MC_PROBABILITY_FLOOR = 0.01
 GAP_FILL_RESEARCH_CHARS = 40000
+# Extra Claude web-search passes, enabled in this order by CLAUDE_EXTRA_PASSES or spend pacing.
+# The first one fact-checks the collected research (second round); the others run alongside the
+# normal sources, each from a different angle.
+CLAUDE_PASSES = (
+    ("fact_check", "Independent fact-check of the research (Claude)", ""),
+    ("base_rates", "Base rates and reference classes (Claude)",
+     "Find the best reference classes for this question and how often comparable events happened over "
+     "comparable time windows. For numeric quantities, give the historical distribution of changes over "
+     "the same horizon (typical moves, extremes, percentiles) and the current trend."),
+    ("resolution_source", "Resolution source deep check (Claude)",
+     "Go directly to the exact source named in the resolution criteria (or the most authoritative official "
+     "source). Report its latest published value or status with its date, its publication schedule and next "
+     "releases before the resolution date, recent revisions, and any methodology detail that could change "
+     "how this question resolves."),
+    ("contrarian", "Case for the less expected outcome (Claude)",
+     "Search specifically for evidence that the outcome may differ from the status quo or the consensus: "
+     "recent surprises, pending decisions, leaks, tail risks and reasons the obvious answer could be wrong. "
+     "Also report the evidence that rebuts these risks, so the balance is clear."),
+    ("expert_views", "Expert, official and market expectations (Claude)",
+     "Find forecasts by official bodies, analysts and consensus surveys, and prices on prediction markets "
+     "or betting sites relevant to this question, with dates. Do not use Metaculus. Note where their "
+     "definitions or dates differ from this question's resolution criteria."),
+    ("timeline", "Calendar of scheduled events (Claude)",
+     "List every scheduled or likely event between today and the resolution date that could move the "
+     "outcome (data releases, votes, hearings, earnings, deadlines, launches, court dates), with dates and "
+     "what each could change."),
+    ("latest", "Latest developments, past 7 days (Claude)",
+     "Search for the very latest developments (past 7 days, most recent first, including today) on the "
+     "people, organisations, data and events this question depends on. Flag anything that changes the "
+     "picture compared with older reporting."),
+    ("drivers", "Key drivers and paths to each outcome (Claude)",
+     "Break the question into the concrete steps or conditions that must happen for each outcome, and find "
+     "evidence on how likely each step is right now (who decides, what they have said, constraints, timing)."),
+)
+assert len(CLAUDE_PASSES) == spend_pacing.MAX_EXTRA_PASSES
+CLAUDE_PASS_CONCURRENCY = 6
 
 # Distribution questions: the template asks for 6 percentiles (10..90). Past top bots asked for
 # more points incl. tails; forecasting-tools interpolates the CDF linearly between them and the
@@ -809,6 +846,7 @@ class GuardedBot(FallTemplateBot2026):
     # ------------------------------------------------------------------ research
     research_sources: tuple[str, ...] = ("asknews",)
     gap_fill: bool = False
+    extra_claude_passes: int = 0
     forecaster_plan: tuple[str, ...] = ("claude",)
 
     def _research_semaphore(self) -> asyncio.Semaphore:
@@ -818,6 +856,31 @@ class GuardedBot(FallTemplateBot2026):
             self._research_sem = asyncio.Semaphore(3)
             self._research_sem_loop = loop
         return self._research_sem
+
+    def _claude_pass_semaphore(self) -> asyncio.Semaphore:
+        # Caps concurrent extra Opus web-search calls across questions (rate limits).
+        loop = asyncio.get_running_loop()
+        if getattr(self, "_claude_pass_sem_loop", None) is not loop:
+            self._claude_pass_sem = asyncio.Semaphore(CLAUDE_PASS_CONCURRENCY)
+            self._claude_pass_sem_loop = loop
+        return self._claude_pass_sem
+
+    def _first_round(self) -> list[str]:
+        extra = [f"claude_pass:{name}" for name, _title, _focus in CLAUDE_PASSES[1:self.extra_claude_passes]]
+        return list(self.research_sources) + extra
+
+    @classmethod
+    def _claude_pass_prompt(cls, question: MetaculusQuestion, focus: str) -> str:
+        base = cls._web_research_prompt(question)
+        head = base.split("Report concisely", 1)[0].rstrip()
+        return head + "\n\n" + clean_indents(
+            f"""
+            Focus of this research pass (other assistants cover general news, so go deep on this angle only):
+            {focus}
+
+            Report under 500 words, with dates and sources for every fact. Say plainly what you could not find.
+            """
+        )
 
     @staticmethod
     def _web_research_prompt(question: MetaculusQuestion) -> str:
@@ -872,6 +935,10 @@ class GuardedBot(FallTemplateBot2026):
             return await research_sources_mod.resolution_pages(
                 question.question_text, question.resolution_criteria, question.fine_print,
                 question.background_info, parser.invoke)
+        if source.startswith("claude_pass:"):
+            focus = {name: f for name, _t, f in CLAUDE_PASSES}[source.split(":", 1)[1]]
+            async with self._claude_pass_semaphore():
+                return await self.get_llm("claude_researcher", "llm").invoke(self._claude_pass_prompt(question, focus))
         llm = self.get_llm("claude_researcher" if source == "claude_web" else "gpt_researcher", "llm")
         return await llm.invoke(self._web_research_prompt(question))
 
@@ -917,6 +984,11 @@ class GuardedBot(FallTemplateBot2026):
         llm = self.get_llm("gpt_researcher", "llm")
         return await llm.invoke(self._gap_fill_prompt(question, research))
 
+    async def _claude_fact_check(self, question: MetaculusQuestion, research: str) -> str:
+        async with self._claude_pass_semaphore():
+            llm = self.get_llm("claude_researcher", "llm")
+            return await llm.invoke(self._gap_fill_prompt(question, research))
+
     async def run_research(self, question: MetaculusQuestion) -> str:
         """Run every configured source in parallel; a failing source never fails the question."""
         self._guard(f"research for {question.page_url}")
@@ -926,14 +998,16 @@ class GuardedBot(FallTemplateBot2026):
             "markets": "Prediction markets", "data": "Official data",
             "resolution_pages": "Resolution source pages (read directly; unverified page excerpts)",
         }
+        titles.update({f"claude_pass:{name}": title for name, title, _focus in CLAUDE_PASSES})
+        first_round = self._first_round()
         async with self._research_semaphore():
             results = await asyncio.gather(
-                *(self._research_with(src, question) for src in self.research_sources), return_exceptions=True
+                *(self._research_with(src, question) for src in first_round), return_exceptions=True
             )
         sections = []
-        sizes = {src: (len(r) if isinstance(r, str) else type(r).__name__) for src, r in zip(self.research_sources, results)}
+        sizes = {src: (len(r) if isinstance(r, str) else type(r).__name__) for src, r in zip(first_round, results)}
         print(f"Research sizes for {question.page_url}: {sizes}")  # lengths only, safe for public logs
-        for source, result in zip(self.research_sources, results):
+        for source, result in zip(first_round, results):
             if isinstance(result, BudgetExceeded):
                 raise result
             if isinstance(result, BaseException):
@@ -944,21 +1018,27 @@ class GuardedBot(FallTemplateBot2026):
                 continue
             if result and result.strip():
                 sections.append(f"## {titles[source]}\n{result.strip()}")
-        if self.gap_fill and sections:
+        # Second round: settle the facts the first round left missing, stale or contradictory.
+        follow_ups = []
+        if sections and self.gap_fill:
+            follow_ups.append(("gap-fill", "Follow-up research on gaps and conflicts (GPT)", self._gap_fill))
+        if sections and self.extra_claude_passes >= 1:
+            follow_ups.append(("fact-check", titles["claude_pass:fact_check"], self._claude_fact_check))
+        if follow_ups:
             self._guard(f"gap-fill research for {question.page_url}")
-            # Second pass: settle the facts the first pass left missing, stale or contradictory.
-            try:
-                follow_up = await self._gap_fill(question, "\n\n".join(sections))
-            except BudgetExceeded:
-                raise
-            except Exception as exc:  # degrade, don't fail the question
-                logger.warning("Gap-fill research failed for %s (%s)", question.page_url, type(exc).__name__)
-                follow_up = ""
-                if self.budget_guard is not None:
-                    self.budget_guard.note_research_failure()
-            print(f"Gap-fill research for {question.page_url}: {len(follow_up or '')} chars")
-            if follow_up and follow_up.strip():
-                sections.append(f"## Follow-up research on gaps and conflicts (GPT)\n{follow_up.strip()}")
+            research = "\n\n".join(sections)
+            outcomes = await asyncio.gather(*(fn(question, research) for _n, _t, fn in follow_ups), return_exceptions=True)
+            for (name, title, _fn), outcome in zip(follow_ups, outcomes):
+                if isinstance(outcome, BudgetExceeded):
+                    raise outcome
+                if isinstance(outcome, BaseException):  # degrade, don't fail the question
+                    logger.warning("%s research failed for %s (%s)", name, question.page_url, type(outcome).__name__)
+                    if self.budget_guard is not None:
+                        self.budget_guard.note_research_failure()
+                    outcome = ""
+                print(f"{name} research for {question.page_url}: {len(outcome or '')} chars")
+                if outcome and outcome.strip():
+                    sections.append(f"## {title}\n{outcome.strip()}")
         return "\n\n".join(sections)
 
     # ------------------------------------------------------------- loss guards
@@ -1170,6 +1250,41 @@ async def _gather_sources(one, sources, text, criteria):
     return await asyncio.gather(*(one(s, text, criteria) for s in sources), return_exceptions=True)
 
 
+def _close_order(question) -> float:
+    close = getattr(question, "close_time", None)
+    try:
+        return close.timestamp() if close is not None else float("inf")
+    except (AttributeError, OverflowError, OSError, ValueError):
+        return float("inf")
+
+
+def _plan_tournament_run(bot, guard: BudgetGuard, pace, level: str, fresh: list, notes: list[str]) -> list:
+    """Pick the extra Claude passes (spend pacing) and how many questions fit under the run cap."""
+    now = datetime.now(timezone.utc)
+    try:
+        costs = spend_pacing.estimate_costs(guard.ledger_dir, now)
+    except LedgerError:
+        costs = spend_pacing.CostModel()
+    if pace is not None and level == "ok":
+        try:
+            spent = spend_pacing.spent_on_slot_since(guard.ledger_dir, "anthropic", pace.slot, pace.start, now)
+            decision = spend_pacing.decide(pace, spent, len(fresh), now, costs)
+        except Exception as exc:  # noqa: BLE001 - pacing must never block a submission
+            notes.append(f"Claude pacing failed ({type(exc).__name__}); keeping {bot.extra_claude_passes} extra pass(es)")
+        else:
+            if decision.active:
+                bot.extra_claude_passes = decision.passes
+            notes.append(decision.note(pace, costs))
+    elif bot.extra_claude_passes:
+        notes.append(f"Extra Claude research passes per question: {bot.extra_claude_passes}")
+    limit = spend_pacing.max_questions_per_run(guard.run_cost_cap, costs, bot.extra_claude_passes)
+    ordered = sorted(fresh, key=_close_order)  # FutureEval questions close within ~3 h: first
+    selected, deferred = ordered[:limit], ordered[limit:]
+    if deferred:
+        notes.append(f"Deferred to the next run (run cost cap ${guard.run_cost_cap:.0f}): {len(deferred)} question(s)")
+    return selected
+
+
 def run(run_mode: str) -> int:
     check_environment(strict=True)
     live_enabled = os.getenv("ENABLE_LIVE_FORECASTS", "").strip().lower() == "true"
@@ -1195,6 +1310,15 @@ def run(run_mode: str) -> int:
         plan = forecaster_plan()  # one prediction per entry, median-aggregated
         sources = research_sources()
         gap_fill = gap_fill_enabled()
+        extra_passes = spend_pacing.fixed_passes()
+        pace = spend_pacing.pace_config()
+        if pace is not None:
+            excluded = guard.exclude_slot_spend(
+                "anthropic", pace.slot,
+                spend_pacing.expiring_spend_this_month(guard.ledger_dir, pace, "anthropic", datetime.now(timezone.utc)))
+            print(f"Claude key {pace.slot}: ${excluded:.2f} of this month's spend was paid by the expiring credit")
+        if run_mode != "tournament":
+            pace = None  # pacing decides passes only for scored questions
         gpt_effort = gpt_reasoning_effort()
         # Start on the key slots the previous run this month ended on (slot 1 at month start).
         # An explicit CLAUDE_KEY_ORDER / GPT_KEY_ORDER always starts on its first key: earlier runs
@@ -1257,6 +1381,7 @@ def run(run_mode: str) -> int:
     bot.forecaster_plan = tuple(plan)
     bot.research_sources = tuple(sources)
     bot.gap_fill = gap_fill
+    bot.extra_claude_passes = 0 if level == "soft" else extra_passes
 
     client = MetaculusClient()
     forecast_reports: list = []
@@ -1270,6 +1395,7 @@ def run(run_mode: str) -> int:
                 ("MiniBench", client.CURRENT_MINIBENCH_ID),
             ]
             expected: dict[str, str] = {}
+            fresh_all: list = []
             for label, tournament_id in targets:
                 questions = client.get_all_open_questions_from_tournament(tournament_id)
                 done = [q for q in questions if q.already_forecasted]
@@ -1283,10 +1409,12 @@ def run(run_mode: str) -> int:
                     # Ledger says we submitted but Metaculus shows no forecast: never risk a duplicate.
                     notes.append("LEDGER_MISMATCH: " + ", ".join(str(q.page_url) for q in blocked))
                     exit_code = max(exit_code, EXIT_LEDGER_MISMATCH)
-                for q in fresh:
+                fresh_all += fresh
+            if fresh_all:
+                selected = _plan_tournament_run(bot, guard, pace, level, fresh_all, notes)
+                for q in selected:
                     expected[question_key(q)] = str(q.page_url)
-                if fresh:
-                    forecast_reports += asyncio.run(bot.forecast_questions(fresh, return_exceptions=True))
+                forecast_reports += asyncio.run(bot.forecast_questions(selected, return_exceptions=True))
             if expected:
                 still_missing = []
                 for _label, tournament_id in targets:
@@ -1331,6 +1459,7 @@ def run(run_mode: str) -> int:
                 "predictions_per_report": prediction_count,
                 "forecaster_plan": plan,
                 "research_sources": sources,
+                "pace": {"passes": bot.extra_claude_passes, "paced": pace is not None},
                 "notes": notes,
             }
         )

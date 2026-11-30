@@ -196,6 +196,82 @@ class MainGuardTests(unittest.TestCase):
         self.assertNotIn("Follow-up", text)
         self.assertEqual(guard.research_failures, 1)
 
+    def test_extra_claude_passes_add_sections(self):
+        from types import SimpleNamespace
+
+        from budget_guard import BudgetGuard
+
+        guard = BudgetGuard.from_env("tournament", {"LEDGER_DIR": self.tmp.name})
+        bot = self.main.GuardedBot(llms={"default": "x", "parser": "x", "summarizer": "x", "researcher": "no_research"})
+        bot.budget_guard = guard
+        bot.research_sources = ("claude_web",)
+        bot.gap_fill = True
+        calls = []
+
+        async def fake_with(_self, source, question):
+            calls.append(source)
+            if source == "claude_pass:contrarian":
+                raise TimeoutError("slow")
+            return f"facts from {source}"
+
+        async def fake_gap(_self, question, research):
+            return "gpt follow-up"
+
+        async def fake_check(_self, question, research):
+            self.assertIn("facts from claude_pass:base_rates", research)
+            return "claude fact-check"
+
+        q = SimpleNamespace(page_url="https://m/10")
+        with patch.object(self.main.GuardedBot, "_research_with", fake_with), \
+             patch.object(self.main.GuardedBot, "_gap_fill", fake_gap), \
+             patch.object(self.main.GuardedBot, "_claude_fact_check", fake_check):
+            bot.extra_claude_passes = 0
+            text = asyncio.run(bot.run_research(q))
+            self.assertEqual(calls, ["claude_web"])
+            self.assertNotIn("fact-check", text)
+            calls.clear()
+            bot.extra_claude_passes = 4
+            text = asyncio.run(bot.run_research(q))
+        self.assertEqual(calls, ["claude_web", "claude_pass:base_rates", "claude_pass:resolution_source",
+                                 "claude_pass:contrarian"])
+        self.assertIn("Base rates and reference classes (Claude)", text)
+        self.assertIn("Independent fact-check of the research (Claude)\nclaude fact-check", text)
+        self.assertIn("gpt follow-up", text)
+        self.assertNotIn("less expected outcome", text)
+        self.assertEqual(guard.research_failures, 1)
+
+    def test_claude_pass_prompt_has_focus_and_question(self):
+        from types import SimpleNamespace
+
+        q = SimpleNamespace(question_text="Will X?", resolution_criteria="RC", fine_print="FP", background_info="BG",
+                            close_time=None, scheduled_resolution_time=None)
+        prompt = self.main.GuardedBot._claude_pass_prompt(q, "FOCUS TEXT")
+        self.assertIn("Will X?", prompt)
+        self.assertIn("FOCUS TEXT", prompt)
+        self.assertNotIn("under 600 words", prompt)
+
+    def test_plan_tournament_run_paces_and_defers(self):
+        from datetime import timedelta
+        from types import SimpleNamespace
+
+        import spend_pacing
+        from budget_guard import BudgetGuard
+
+        guard = BudgetGuard.from_env("tournament", {"LEDGER_DIR": self.tmp.name})
+        bot = SimpleNamespace(extra_claude_passes=0)
+        now = datetime.now(timezone.utc)
+        qs = [SimpleNamespace(close_time=now + timedelta(days=d), page_url=f"u{d}") for d in (5, 1, 3, 2, 4, 6)]
+        pace = spend_pacing.PaceConfig(2, 50.0, now - timedelta(hours=1), now + timedelta(hours=6), per_day=0)
+        notes = []
+        selected = self.main._plan_tournament_run(bot, guard, pace, "ok", qs, notes)
+        self.assertEqual(bot.extra_claude_passes, spend_pacing.MAX_EXTRA_PASSES)  # $50 over 6 questions
+        self.assertEqual([q.page_url for q in selected], ["u1", "u2", "u3"])  # 24 / 7.35 -> 3
+        self.assertTrue(any("Deferred to the next run" in n for n in notes))
+        bot.extra_claude_passes = 0
+        selected = self.main._plan_tournament_run(bot, guard, pace, "soft", qs, [])
+        self.assertEqual(bot.extra_claude_passes, 0)  # soft budget level: no pacing
+        self.assertEqual(len(selected), 6)
+
     def test_gap_fill_prompt_is_bounded(self):
         from types import SimpleNamespace
 

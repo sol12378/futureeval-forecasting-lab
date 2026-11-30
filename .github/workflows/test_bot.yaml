@@ -9,6 +9,9 @@ on:
       research:
         description: "Research sources, e.g. claude_web,gpt_web,asknews (empty = repository default)"
         default: ""
+      claude_passes:
+        description: "Extra Claude research passes 0-8 (empty = repository default)"
+        default: ""
 
 permissions:
   contents: read # the forecasting job is read-only; save_ledger below gets write
@@ -31,6 +34,8 @@ jobs:
       GPT_FORECAST_EFFORT: ${{ vars.GPT_FORECAST_EFFORT }}
       RESEARCH_SOURCES: ${{ inputs.research || vars.RESEARCH_SOURCES }}
       RESEARCH_GAP_FILL: ${{ vars.RESEARCH_GAP_FILL }}
+      CLAUDE_EXTRA_PASSES: ${{ inputs.claude_passes || vars.CLAUDE_EXTRA_PASSES }}
+      CLAUDE_SPEND_PACE: ${{ vars.CLAUDE_SPEND_PACE }} # only for monthly accounting in test mode
       CLAUDE_RESEARCH_MODEL: ${{ vars.CLAUDE_RESEARCH_MODEL }}
       GPT_RESEARCH_MODEL: ${{ vars.GPT_RESEARCH_MODEL }}
       GPT_RESEARCH_EFFORT: ${{ vars.GPT_RESEARCH_EFFORT }}

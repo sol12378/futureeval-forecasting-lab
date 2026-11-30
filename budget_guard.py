@@ -330,6 +330,15 @@ class BudgetGuard:
         guard.asknews_calls_before = load_total_asknews_calls(ledger_dir)
         return guard
 
+    def exclude_slot_spend(self, provider: str, slot: int, amount: float) -> float:
+        """Leave spend paid by a separate (expiring) credit grant out of the monthly totals."""
+        key = str(slot)
+        amount = min(max(float(amount), 0.0), self.month_slot_spend[provider].get(key, 0.0))
+        if amount > 0:
+            self.month_slot_spend[provider][key] -= amount
+            self.month_spend[provider] -= amount
+        return amount
+
     def attach_key_pools(self, pools: dict) -> None:
         """Use api_keys.KeyPool objects: per-key budgets, slot tracking and proactive switching."""
         self.key_pools = dict(pools)
