@@ -33,6 +33,19 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.per_day, sp.DEFAULT_PER_DAY)
         self.assertIsNone(sp.pace_config({}))
 
+    def test_monthly(self):
+        cfg = sp.pace_config({"CLAUDE_SPEND_PACE": "slot=1;usd=200;monthly=true"})
+        self.assertTrue(cfg.monthly)
+        self.assertIsNone(cfg.per_day)
+        dec = cfg.for_time(datetime(2026, 12, 9, 2, tzinfo=timezone.utc))
+        self.assertEqual(dec.start, datetime(2026, 12, 1, tzinfo=timezone.utc))
+        self.assertEqual(dec.deadline, datetime(2026, 12, 31, 15, tzinfo=timezone.utc))  # 00:00 JST Jan 1
+        feb = cfg.for_time(datetime(2027, 2, 3, tzinfo=timezone.utc))
+        self.assertEqual(feb.deadline, datetime(2027, 2, 28, 15, tzinfo=timezone.utc))
+        for raw in ("slot=1;usd=200;monthly=yes", "slot=1;usd=200;monthly=true;until=2026-12-04T15:00Z"):
+            with self.assertRaises(ValueError, msg=raw):
+                sp.pace_config({"CLAUDE_SPEND_PACE": raw})
+
     def test_rejects_bad_values(self):
         for raw in ("slot=3;usd=1;from=2026-11-30T00:00Z;until=2026-12-01T00:00Z",
                     "slot=2;usd=-1;from=2026-11-30T00:00Z;until=2026-12-01T00:00Z",
@@ -90,6 +103,18 @@ class LedgerTests(unittest.TestCase):
         self.assertAlmostEqual(guard.total_spend("anthropic"), 10.0)
         self.assertAlmostEqual(guard.exclude_slot_spend("anthropic", 2, 99.0), 9.0)  # never below zero
 
+    def test_observed_per_day(self):
+        write(self.ledger, NOW - timedelta(days=2), {"1": 1.0}, submitted=60)
+        write(self.ledger, NOW - timedelta(days=20), {"1": 1.0}, submitted=50)  # outside 14 days
+        write(self.ledger, NOW - timedelta(days=1), {"1": 1.0}, submitted=10, mode="test_questions")
+        self.assertAlmostEqual(sp.observed_per_day(self.ledger, NOW), 60 / 14)
+        self.assertEqual(sp.observed_per_day(Path(self.tmp.name) / "empty", NOW), sp.MIN_PER_DAY)
+
+    def test_monthly_pace_leaves_nothing_out_of_the_guard(self):
+        cfg = sp.pace_config({"CLAUDE_SPEND_PACE": "slot=1;usd=200;monthly=true"})
+        write(self.ledger, NOW - timedelta(hours=1), {"1": 12.0})
+        self.assertEqual(sp.expiring_spend_this_month(self.ledger, cfg, "anthropic", NOW), 0.0)
+
     def test_estimate_costs_from_recent_runs(self):
         write(self.ledger, NOW - timedelta(days=1), {"2": 9.0}, gpt=2.0, submitted=10)  # base $0.90
         write(self.ledger, NOW - timedelta(hours=5), {"2": 6.3}, gpt=1.0, submitted=3, passes=2)  # 2.10/q
@@ -128,6 +153,13 @@ class DecideTests(unittest.TestCase):
         self.assertFalse(sp.decide(self.cfg, 0.0, 3, self.cfg.deadline, self.costs).active)
         self.assertFalse(sp.decide(self.cfg, 170.0, 3, NOW, self.costs).active)
         self.assertEqual(sp.decide(self.cfg, 170.0, 3, NOW, self.costs).passes, 0)
+
+    def test_measured_rate_is_used_when_per_day_unset(self):
+        cfg = sp.PaceConfig(1, 100.0, NOW - timedelta(days=1), NOW + timedelta(days=10), per_day=None)
+        slow = sp.decide(cfg, 0.0, 1, NOW, self.costs, per_day=2.0)  # 21 questions -> $4.76
+        busy = sp.decide(cfg, 0.0, 1, NOW, self.costs, per_day=10.0)  # 101 questions -> $0.99
+        self.assertGreater(slow.passes, busy.passes)
+        self.assertEqual(busy.passes, 0)
 
     def test_max_questions_per_run(self):
         self.assertEqual(sp.max_questions_per_run(30.0, self.costs, 0), 17)  # 24 / 1.35

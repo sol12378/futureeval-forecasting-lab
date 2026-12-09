@@ -303,6 +303,10 @@ class BudgetGuard:
     key_counts: dict[str, int] = field(default_factory=lambda: {p: 1 for p in PROVIDERS})
     key_slots: dict[str, tuple[int, ...]] = field(default_factory=lambda: {p: (1,) for p in PROVIDERS})
     key_pools: dict = field(default_factory=dict)
+    # Providers whose spend is paced to use the whole key budget (spend_pacing): no soft-limit
+    # ensemble cut, the hard stop is at 100% of the key budget, and running out does not stop
+    # the run (main.py forecasts with the other provider only).
+    paced: set = field(default_factory=set)
     questions: dict[str, dict] = field(default_factory=dict)
     started_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     _seen_call_ids: set = field(default_factory=set)
@@ -432,28 +436,32 @@ class BudgetGuard:
             return float("inf")  # fail closed
         return spent / capacity
 
+    def hard_ratio_for(self, provider: str) -> float:
+        return 1.0 if provider in self.paced else self.hard_ratio
+
     def provider_exhausted(self, provider: str) -> bool:
         slots = self.key_slots[provider]
-        return all(self.slot_ratio(provider, s) >= self.hard_ratio for s in slots) or not math.isfinite(
+        limit = self.hard_ratio_for(provider)
+        return all(self.slot_ratio(provider, s) >= limit for s in slots) or not math.isfinite(
             self.total_spend(provider)
         )
 
     def level(self) -> str:
-        if any(self.provider_exhausted(p) for p in PROVIDERS):
+        if any(self.provider_exhausted(p) for p in PROVIDERS if p not in self.paced):
             return "hard"
-        if max(self.ratio(p) for p in PROVIDERS) >= self.soft_ratio:
+        if max([self.ratio(p) for p in PROVIDERS if p not in self.paced] or [0.0]) >= self.soft_ratio:
             return "soft"
         return "ok"
 
     def _rotate_off_spent_key(self, provider: str) -> None:
         """Move to the next key before the active one crosses its own hard ratio."""
         pool = self.key_pools.get(provider)
-        while pool is not None and self.slot_ratio(provider, pool.slot) >= self.hard_ratio:
+        while pool is not None and self.slot_ratio(provider, pool.slot) >= self.hard_ratio_for(provider):
             slot = pool.slot
             if not pool.mark_exhausted(slot) or pool.slot == slot:
                 break
             logger.warning("%s key %d reached %.0f%% of its budget; using key %d",
-                           PROVIDER_LABEL[provider], slot, self.hard_ratio * 100, pool.slot)
+                           PROVIDER_LABEL[provider], slot, self.hard_ratio_for(provider) * 100, pool.slot)
 
     def run_total(self) -> float:
         return sum(self.run_spend.values()) + self.unknown_provider_cost
@@ -461,8 +469,10 @@ class BudgetGuard:
     def assert_can_spend(self, what: str = "LLM work") -> None:
         """Call before starting research/prediction work for a question."""
         for provider in PROVIDERS:
+            if provider in self.paced and self.provider_exhausted(provider):
+                continue  # paced budget used up: the run already forecasts without this provider
             self._rotate_off_spent_key(provider)
-            if self.provider_exhausted(provider) or self.slot_ratio(provider, self._slot(provider)) >= self.hard_ratio:
+            if self.provider_exhausted(provider) or self.slot_ratio(provider, self._slot(provider)) >= self.hard_ratio_for(provider):
                 raise BudgetExceeded(
                     f"{PROVIDER_LABEL[provider]} keys reached {self.hard_ratio:.0%} of their "
                     f"per-key budgets { {s: self.key_budget(provider, s) for s in self.key_slots[provider]} } "

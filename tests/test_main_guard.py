@@ -240,6 +240,33 @@ class MainGuardTests(unittest.TestCase):
         self.assertNotIn("less expected outcome", text)
         self.assertEqual(guard.research_failures, 1)
 
+    def test_gpt_only_once_paced_claude_budget_is_used(self):
+        from types import SimpleNamespace
+
+        from budget_guard import BudgetGuard
+
+        guard = BudgetGuard.from_env("tournament", {"LEDGER_DIR": self.tmp.name})
+        guard.paced.add("anthropic")
+        bot = self.main.GuardedBot(llms={"default": "x", "parser": "x", "summarizer": "x", "researcher": "no_research"})
+        bot.budget_guard = guard
+        bot.research_sources = ("claude_web", "gpt_web")
+        bot.extra_claude_passes = 3
+        bot.forecaster_plan = ("claude", "gpt")
+        self.assertIn("claude_pass:base_rates", bot._first_round())
+        guard.month_slot_spend["anthropic"]["1"] = 10_000.0
+        self.assertEqual(bot._first_round(), ["gpt_web"])
+        seen = []
+
+        async def fake_super(_self, question, research):
+            seen.append(self.main._FORECASTER.get())
+            return "p"
+
+        q = SimpleNamespace(id_of_post=1, id_of_question=1, page_url="u")
+        with patch.object(self.main.FallTemplateBot2026, "_make_prediction", fake_super):
+            asyncio.run(bot._make_prediction(q, "r"))
+            asyncio.run(bot._make_prediction(q, "r"))
+        self.assertEqual(seen, ["gpt", "gpt"])
+
     def test_claude_pass_prompt_has_focus_and_question(self):
         from types import SimpleNamespace
 

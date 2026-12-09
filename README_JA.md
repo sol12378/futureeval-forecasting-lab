@@ -60,7 +60,7 @@ GitHub Actionsのジョブが失敗すると、リポジトリ所有者にメー
 | Variable（任意） | `CLAUDE_MONTHLY_BUDGET_PER_KEY_USD` / `GPT_MONTHLY_BUDGET_PER_KEY_USD` | キー1本あたりの月上限。既定は200 / 100。`400,200` のようにキーごとにも指定可 |
 | Variable（任意） | `CLAUDE_KEY_ORDER` / `GPT_KEY_ORDER` | キーを使う順番。`2,1` = キー2を先に使い、切れたらキー1。`2` = キー2だけ。未設定は 1→2。Secretを入れ替えずに切り替えられる |
 | Variable（任意） | `CLAUDE_EXTRA_PASSES` | 1問ごとの Claude 追加調査の回数（0〜8、既定0）。1回目は集めた調査の事実確認、2回目以降は基準率・解決ソース・反対シナリオ・専門家/市場予測・日程・直近7日・成立条件の観点別Web検索 |
-| Variable（任意） | `CLAUDE_SPEND_PACE` | 期限付きクレジットを期限までに使い切る自動調整。例 `slot=2;usd=168;from=2026-11-30T02:45Z;until=2026-12-04T15:00Z`（`per_day` 省略時5）。毎回「残額 ÷（今開いている問題数＋期限までの見込み問題数）」から追加調査の回数を決め、1回の実行上限に収まらない問題は次の実行へ回す。期限内に期限付きクレジットで払った分は月次予算の集計から除く（残額を上限） |
+| Variable（任意） | `CLAUDE_SPEND_PACE` | Claude クレジットを期限までに使い切る自動調整。毎月なら `slot=1;usd=200;monthly=true`（その月の $200 を日本時間の翌月1日0時までに）。一回限りなら `slot=2;usd=168;from=...Z;until=...Z`。毎回「残額 ÷（今開いている問題数＋期限までの見込み問題数）」から追加調査の回数を決める。見込み問題数は直近14日の提出実績から自動推定（`per_day` で固定も可）。毎月モードでは予算の70%での縮小をせず100%まで使い、使い切ったらその月の残りは GPT だけで予測を続ける（提出は止めない） |
 | Variable（任意） | `BUDGET_SOFT_RATIO` / `BUDGET_HARD_RATIO` / `RUN_COST_CAP_USD` | 既定は0.70 / 0.90 / 30 |
 | Variable（任意） | `CLAUDE_MODEL` / `GPT_MODEL` | モデルの差し替え（litellmで料金を計算できるモデルに限る） |
 | Variable（任意） | `GPT_REASONING_EFFORT` | GPTの推論量。既定 `low`（none/low/medium/high/xhigh/max） |

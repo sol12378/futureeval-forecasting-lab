@@ -279,3 +279,25 @@ class BudgetGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PacedProviderTests(unittest.TestCase):
+    def test_paced_provider_uses_full_budget_and_never_stops_the_run(self):
+        import tempfile
+
+        from budget_guard import BudgetGuard
+
+        with tempfile.TemporaryDirectory() as tmp:
+            guard = BudgetGuard.from_env("tournament", {"LEDGER_DIR": tmp, "CLAUDE_MONTHLY_BUDGET_PER_KEY_USD": "200,200"})
+            guard.paced.add("anthropic")
+            guard.month_slot_spend["anthropic"]["1"] = 150.0  # 75%: no soft cut for the paced provider
+            self.assertEqual(guard.level(), "ok")
+            guard.month_slot_spend["anthropic"]["1"] = 185.0  # 92.5%: still usable (hard stop at 100%)
+            self.assertFalse(guard.provider_exhausted("anthropic"))
+            guard.assert_can_spend()
+            guard.month_slot_spend["anthropic"]["1"] = 200.0  # used up: GPT-only, the run goes on
+            self.assertTrue(guard.provider_exhausted("anthropic"))
+            self.assertEqual(guard.level(), "ok")
+            guard.assert_can_spend()
+            guard.paced.clear()
+            self.assertEqual(guard.level(), "hard")  # unpaced: the old fail-closed behaviour

@@ -2,11 +2,15 @@
 
 Configured with one repository variable (no secrets, no balances read from the provider):
 
-    CLAUDE_SPEND_PACE = "slot=2;usd=168;from=2026-11-30T02:30Z;until=2026-12-04T15:00Z"
+    CLAUDE_SPEND_PACE = "slot=1;usd=200;monthly=true"            # every month, by month end
+    CLAUDE_SPEND_PACE = "slot=2;usd=168;from=2026-11-30T02:30Z;until=2026-12-04T15:00Z"  # one-off
 
-- ``usd``   credit left on key ``slot`` at time ``from`` (the owner's / ledger's estimate)
-- ``until`` when the credit expires (pace towards it; nothing is "saved" past it)
-- ``per_day`` (optional) expected new questions per day besides the ones open now
+- ``usd``   credit on key ``slot`` (per month, or left at time ``from``)
+- ``monthly=true``: the window is each UTC calendar month, ending at 00:00 JST of the 1st
+  (MONTH_END_MARGIN before the UTC month boundary), when the monthly credit is topped up
+- ``until`` (one-off) when the credit expires (pace towards it; nothing is "saved" past it)
+- ``per_day`` (optional) expected new questions per day besides the ones open now; by default
+  it is measured from the ledger (submissions over the last QUESTION_RATE_DAYS days)
 
 Every tournament run recomputes, from the public ledger:
 
@@ -33,6 +37,9 @@ PACE_ENV = "CLAUDE_SPEND_PACE"
 PASSES_ENV = "CLAUDE_EXTRA_PASSES"
 MAX_EXTRA_PASSES = 8
 DEFAULT_PER_DAY = 5.0  # FutureEval opened ~4 questions/day in Nov 2026
+MIN_PER_DAY = 2.0
+QUESTION_RATE_DAYS = 14  # one full MiniBench cycle
+MONTH_END_MARGIN = timedelta(hours=9)  # finish by 00:00 JST of the 1st
 # Cost model ($ per question). Re-estimated from recent ledger records when available.
 DEFAULT_BASE_COST = 0.90  # Claude, no extra pass (ledger 2026-11-23..29: $0.88)
 DEFAULT_PASS_COST = 0.75  # one more Claude Opus web-search pass (claude_web costs ~$0.7)
@@ -46,7 +53,16 @@ class PaceConfig:
     balance_usd: float
     start: datetime
     deadline: datetime
-    per_day: float = DEFAULT_PER_DAY
+    per_day: float | None = DEFAULT_PER_DAY  # None: measure from the ledger
+    monthly: bool = False
+
+    def for_time(self, now: datetime) -> "PaceConfig":
+        """A monthly config resolved to the window of the month containing ``now``."""
+        if not self.monthly:
+            return self
+        start = now.astimezone(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        next_month = (start + timedelta(days=32)).replace(day=1)
+        return PaceConfig(self.slot, self.balance_usd, start, next_month - MONTH_END_MARGIN, self.per_day, True)
 
 
 @dataclass(frozen=True)
@@ -101,26 +117,34 @@ def pace_config(env: Mapping[str, str] | None = None) -> PaceConfig | None:
         if not sep:
             raise ValueError(f"{PACE_ENV}: expected name=value, got {part.strip()!r}")
         fields[name.strip()] = value.strip()
-    unknown = fields.keys() - {"slot", "usd", "from", "until", "per_day"}
-    missing = {"slot", "usd", "from", "until"} - fields.keys()
+    monthly_raw = fields.get("monthly", "false").lower()
+    if monthly_raw not in ("true", "false"):
+        raise ValueError(f"{PACE_ENV}: monthly must be true or false")
+    monthly = monthly_raw == "true"
+    needed = {"slot", "usd"} | (set() if monthly else {"from", "until"})
+    allowed = {"slot", "usd", "per_day", "monthly"} | (set() if monthly else {"from", "until"})
+    unknown, missing = fields.keys() - allowed, needed - fields.keys()
     if unknown or missing:
         raise ValueError(f"{PACE_ENV}: unknown {sorted(unknown)} / missing {sorted(missing)}")
     try:
         slot = int(fields["slot"])
         usd = float(fields["usd"])
-        per_day = float(fields.get("per_day", DEFAULT_PER_DAY))
-        start, deadline = parse_time(fields["from"]), parse_time(fields["until"])
+        per_day = float(fields["per_day"]) if "per_day" in fields else (None if monthly else DEFAULT_PER_DAY)
+        if monthly:
+            start = deadline = datetime(2000, 1, 1, tzinfo=timezone.utc)  # resolved per run by for_time()
+        else:
+            start, deadline = parse_time(fields["from"]), parse_time(fields["until"])
     except ValueError as exc:
         raise ValueError(f"{PACE_ENV}: {exc}") from exc
     if slot not in (1, 2):
         raise ValueError(f"{PACE_ENV}: slot must be 1 or 2")
     if not (math.isfinite(usd) and 0 < usd <= 10_000):
         raise ValueError(f"{PACE_ENV}: usd must be within 0..10000")
-    if not (math.isfinite(per_day) and 0 <= per_day <= 500):
+    if per_day is not None and not (math.isfinite(per_day) and 0 <= per_day <= 500):
         raise ValueError(f"{PACE_ENV}: per_day must be within 0..500")
-    if deadline <= start:
+    if not monthly and deadline <= start:
         raise ValueError(f"{PACE_ENV}: until must be after from")
-    return PaceConfig(slot, usd, start, deadline, per_day)
+    return PaceConfig(slot, usd, start, deadline, per_day, monthly)
 
 
 def fixed_passes(env: Mapping[str, str] | None = None) -> int:
@@ -172,7 +196,10 @@ def expiring_spend_this_month(ledger_dir: Path, cfg: PaceConfig, provider: str, 
 
     The monthly budget guard should not count it against the key's regular monthly credit
     (the expiring grant is separate). Capped at the grant, so any excess still counts.
+    Monthly pacing paces the regular monthly credit itself, so nothing is left out.
     """
+    if cfg.monthly:
+        return 0.0
     month_start = datetime.strptime(current_month(now), "%Y-%m").replace(tzinfo=timezone.utc)
     window = spent_on_slot_since(ledger_dir, provider, cfg.slot, cfg.start, now, until=cfg.deadline)
     earlier = 0.0
@@ -224,12 +251,26 @@ def estimate_costs(ledger_dir: Path, now: datetime, days: int = 10) -> CostModel
     )
 
 
-def decide(cfg: PaceConfig, spent: float, n_now: int, now: datetime, costs: CostModel) -> PaceDecision:
+def observed_per_day(ledger_dir: Path, now: datetime, days: int = QUESTION_RATE_DAYS) -> float:
+    """Tournament questions submitted per day over the last ``days`` days (at least MIN_PER_DAY)."""
+    since = now - timedelta(days=days)
+    count = 0
+    for month in _months_between(since, now):
+        for record in _iter_records(ledger_dir, month):
+            finished = _finished(record)
+            if record.get("mode") == "tournament" and finished is not None and finished >= since:
+                count += sum(1 for q in record.get("questions", []) if q.get("status") == "submitted")
+    return max(count / days, MIN_PER_DAY)
+
+
+def decide(cfg: PaceConfig, spent: float, n_now: int, now: datetime, costs: CostModel,
+           per_day: float | None = None) -> PaceDecision:
     remaining = cfg.balance_usd - spent
     hours_left = (cfg.deadline - now).total_seconds() / 3600
     if hours_left <= 0 or remaining <= 0:
         return PaceDecision(0, False, remaining, max(hours_left, 0.0))
-    expected = n_now + cfg.per_day * hours_left / 24
+    rate = cfg.per_day if cfg.per_day is not None else (per_day if per_day is not None else DEFAULT_PER_DAY)
+    expected = n_now + rate * hours_left / 24
     target = remaining / max(expected, 1.0)
     passes = round((target - costs.base) / costs.per_pass)
     passes = min(max(passes, 0), MAX_EXTRA_PASSES)

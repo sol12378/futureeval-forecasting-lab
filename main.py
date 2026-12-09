@@ -865,7 +865,14 @@ class GuardedBot(FallTemplateBot2026):
             self._claude_pass_sem_loop = loop
         return self._claude_pass_sem
 
+    def _claude_available(self) -> bool:
+        """False once a paced Claude budget is used up: forecast with GPT only, never stop."""
+        guard = self.budget_guard
+        return guard is None or "anthropic" not in guard.paced or not guard.provider_exhausted("anthropic")
+
     def _first_round(self) -> list[str]:
+        if not self._claude_available():
+            return [src for src in self.research_sources if src != "claude_web"]
         extra = [f"claude_pass:{name}" for name, _title, _focus in CLAUDE_PASSES[1:self.extra_claude_passes]]
         return list(self.research_sources) + extra
 
@@ -1022,7 +1029,7 @@ class GuardedBot(FallTemplateBot2026):
         follow_ups = []
         if sections and self.gap_fill:
             follow_ups.append(("gap-fill", "Follow-up research on gaps and conflicts (GPT)", self._gap_fill))
-        if sections and self.extra_claude_passes >= 1:
+        if sections and self.extra_claude_passes >= 1 and self._claude_available():
             follow_ups.append(("fact-check", titles["claude_pass:fact_check"], self._claude_fact_check))
         if follow_ups:
             self._guard(f"gap-fill research for {question.page_url}")
@@ -1083,6 +1090,8 @@ class GuardedBot(FallTemplateBot2026):
         index = counters.get(question_key(question), 0)
         counters[question_key(question)] = index + 1
         forecaster = self.forecaster_plan[index % len(self.forecaster_plan)]
+        if forecaster == "claude" and not self._claude_available():
+            forecaster = "gpt"
         token = _FORECASTER.set(forecaster)  # task-local: concurrent predictions don't interfere
         try:
             return await super()._make_prediction(question, research)
@@ -1267,8 +1276,10 @@ def _plan_tournament_run(bot, guard: BudgetGuard, pace, level: str, fresh: list,
         costs = spend_pacing.CostModel()
     if pace is not None and level == "ok":
         try:
+            pace = pace.for_time(now)
             spent = spend_pacing.spent_on_slot_since(guard.ledger_dir, "anthropic", pace.slot, pace.start, now)
-            decision = spend_pacing.decide(pace, spent, len(fresh), now, costs)
+            per_day = spend_pacing.observed_per_day(guard.ledger_dir, now) if pace.per_day is None else None
+            decision = spend_pacing.decide(pace, spent, len(fresh), now, costs, per_day)
         except Exception as exc:  # noqa: BLE001 - pacing must never block a submission
             notes.append(f"Claude pacing failed ({type(exc).__name__}); keeping {bot.extra_claude_passes} extra pass(es)")
         else:
@@ -1317,6 +1328,7 @@ def run(run_mode: str) -> int:
                 "anthropic", pace.slot,
                 spend_pacing.expiring_spend_this_month(guard.ledger_dir, pace, "anthropic", datetime.now(timezone.utc)))
             print(f"Claude key {pace.slot}: ${excluded:.2f} of this month's spend was paid by the expiring credit")
+        paced_claude = pace is not None and pace.monthly
         if run_mode != "tournament":
             pace = None  # pacing decides passes only for scored questions
         gpt_effort = gpt_reasoning_effort()
@@ -1333,6 +1345,10 @@ def run(run_mode: str) -> int:
         return EXIT_CONFIG
     # Budgets are per key: attaching the pools lets the guard count keys and rotate keys early.
     guard.attach_key_pools(key_pools)
+    if paced_claude:
+        guard.paced.add("anthropic")  # use the whole monthly Claude budget; GPT-only once it is used
+        if guard.provider_exhausted("anthropic"):
+            print("CLAUDE_BUDGET_USED: this month's Claude budget is used up; forecasting with GPT only.")
 
     print("\n".join(guard.summary_lines()))
     level = guard.level()
