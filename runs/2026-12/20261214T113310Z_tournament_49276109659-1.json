@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "run_id": "49276109659",
+  "run_attempt": "1",
+  "mode": "tournament",
+  "started_at": "2026-12-14T11:30:31.504568+00:00",
+  "finished_at": "2026-12-14T11:33:10.523214+00:00",
+  "cost_usd": {
+    "anthropic": 2.165028,
+    "openai": 0.694378
+  },
+  "unknown_provider_cost_usd": 0.0,
+  "unpriced_calls": 0,
+  "research_failures": 0,
+  "asknews_calls": 0,
+  "key_slot": {
+    "anthropic": 1,
+    "openai": 2
+  },
+  "cost_by_key_slot": {
+    "anthropic": {
+      "1": 2.165028
+    },
+    "openai": {
+      "2": 0.694378
+    }
+  },
+  "questions": [
+    {
+      "key": "47083:47334",
+      "url": "https://www.metaculus.com/questions/47083",
+      "status": "submitted"
+    },
+    {
+      "key": "47084:47335",
+      "url": "https://www.metaculus.com/questions/47084",
+      "status": "submitted"
+    }
+  ],
+  "models": {
+    "forecaster": "anthropic/claude-opus-5-5",
+    "parser": "openai/gpt-6.2-sol"
+  },
+  "keys_switched_from": {
+    "anthropic": [],
+    "openai": []
+  },
+  "asknews": true,
+  "predictions_per_report": 8,
+  "forecaster_plan": [
+    "claude",
+    "claude",
+    "claude",
+    "claude",
+    "gpt",
+    "gpt",
+    "gpt",
+    "gpt"
+  ],
+  "research_sources": [
+    "claude_web",
+    "gpt_web",
+    "tavily",
+    "exa",
+    "markets",
+    "data",
+    "resolution_pages"
+  ],
+  "pace": {
+    "passes": 0,
+    "paced": true
+  },
+  "notes": [
+    "FutureEval (33121): open=0, already_forecasted=0, to_forecast=0, ledger_blocked=0",
+    "MiniBench (minibench): open=3, already_forecasted=1, to_forecast=2, ledger_blocked=0",
+    "Claude pacing (key 1): $156.13 left, 411.5 h to expiry, ~160.0 question(s) expected -> target $0.98/question; extra Claude passes 0 (est. $0.91/question)",
+    "Post-check OK: all 2 targeted question(s) now show a forecast."
+  ]
+}
