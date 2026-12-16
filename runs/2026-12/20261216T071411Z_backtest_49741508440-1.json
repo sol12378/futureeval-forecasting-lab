@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run_id": "49741508440",
+  "run_attempt": "1",
+  "mode": "backtest",
+  "started_at": "2026-12-16T07:12:04.659559+00:00",
+  "finished_at": "2026-12-16T07:14:11.492463+00:00",
+  "cost_usd": {
+    "anthropic": 0.131908,
+    "openai": 0.111804
+  },
+  "unknown_provider_cost_usd": 0.0,
+  "unpriced_calls": 0,
+  "research_failures": 0,
+  "asknews_calls": 0,
+  "key_slot": {
+    "anthropic": 2,
+    "openai": 1
+  },
+  "cost_by_key_slot": {
+    "anthropic": {
+      "2": 0.131908
+    },
+    "openai": {
+      "1": 0.111804
+    }
+  },
+  "questions": [],
+  "notes": [
+    "backtest train n=21 haiku:high,haiku:high,luna:high,luna:high ref="
+  ]
+}
