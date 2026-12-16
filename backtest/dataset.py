@@ -76,9 +76,9 @@ def build(days: int) -> list[dict]:
     from metaculus_bot_review.client import ReviewClient
     from metaculus_bot_review.outcomes import get_recently_resolved_outcomes
     from metaculus_bot_review.report_parsing import split_sections
-    from metaculus_bot_review.traces import _own_comments_on_post
 
     client = ReviewClient()
+    user_id = client.get_current_user_id()
     rows = []
     for o in get_recently_resolved_outcomes(days, client):
         if not (o.forecasted and o.scores and o.scores.spot_peer_score is not None and o.resolution):
@@ -87,7 +87,8 @@ def build(days: int) -> list[dict]:
         q = post.get("question") or {}
         if q.get("id") != o.question_id:
             continue  # group / conditional questions are not in these tournaments today
-        comments = [client.get_comment(c.id) for c in _own_comments_on_post(client, o.post_id)]
+        comments = [client.get_comment(c.id) if c.is_text_archived else c for private in (True, False)
+                    for c in client.get_own_comments(post_id=o.post_id, is_private=private, user_id=user_id)]
         comments = [c for c in comments if "RESEARCH" in c.text]
         if not comments:
             continue
