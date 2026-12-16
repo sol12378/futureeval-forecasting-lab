@@ -17,7 +17,7 @@ LLMS = {
     "luna": ("openai", "openai/gpt-6-luna", {"reasoning_effort": "low"}),
     "opus": ("anthropic", "anthropic/claude-opus-5-5", {"reasoning_effort": "high"}),
     "sol": ("openai", "openai/gpt-6.2-sol", {"reasoning_effort": "high"}),
-    "swe-flash": ("devin", "swe-2-flash-high", {}),  # free, runs locally through the Devin CLI
+    "swe-flash": ("devin", "swe-2-flash-medium", {}),  # free, runs locally through the Devin CLI
 }
 
 FINAL = 'The last thing you write is your final answer as: "Probability: ZZ%", 0-100'
