@@ -6,7 +6,7 @@ on:
       task:
         description: "keys = are the API keys alive; dataset = export resolved questions; run = replay a split"
         type: choice
-        options: [keys, dataset, run]
+        options: [keys, probe, dataset, run]
         default: keys
       days:
         description: "dataset: how many days back"
@@ -40,7 +40,7 @@ permissions:
   actions: read # download the dataset artifact of an earlier run
 
 concurrency:
-  group: futureeval-backtest
+  group: futureeval-backtest-${{ inputs.task }}
   cancel-in-progress: false
 
 jobs:
@@ -67,6 +67,11 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_API_KEY_2: ${{ secrets.OPENAI_API_KEY_2 }}
         run: uv run python -m backtest.key_check
+      - name: Probe the data sources
+        if: inputs.task == 'probe'
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: uv run python -m backtest.probe
       - name: Export resolved questions
         if: inputs.task == 'dataset'
         env:
