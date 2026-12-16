@@ -200,9 +200,13 @@ def within_range(question, forecast, others: list) -> bool:
 
 
 # ------------------------------------------------------------------ prompts
-RULES = """Scoring is a log score relative to other strong bots: being confidently wrong is very costly, and being
-vaguer than the evidence allows also loses. Spread should reflect what is really unknown between now and the
-resolution date, no more and no less.
+RULES = """Scoring is a log score relative to other strong bots. Being confidently wrong costs several times more than
+being confidently right earns, so the tails matter as much as the centre:
+- Yes/no and choices: go below 5% or above 95% only when the deciding fact is already settled in the official source.
+  "Nothing has changed so far" is not settled; leave room for a sudden change before the deadline.
+- Numbers: your 10-90% range should hold 8 of 10 outcomes, and 1% / 99% must cover a genuine shock (a crash, a
+  one-off accounting item, a change of method), clearly beyond the range seen in a short history or implied by normal
+  volatility. Be sharp in the centre only where you computed the number from official data.
 
 How to work:
 1. Read the resolution criteria literally: which number, which source, which edition or cut-off time decides it?
