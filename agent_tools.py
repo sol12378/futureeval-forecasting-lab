@@ -26,6 +26,8 @@ TIMEOUT = httpx.Timeout(45.0, connect=15.0)
 UA = {"User-Agent": "futureeval-forecasting-lab (open-source Metaculus bot)"}
 BROWSER_UA = {"User-Agent": "Mozilla/5.0 (compatible; futureeval-forecasting-lab)"}
 MAX_OUT = 9000
+FEDERAL_HOLIDAYS = {(10, 12), (11, 11), (11, 26), (12, 25), (1, 1)}  # season 2026-27
+ARCHIVE_GATE = asyncio.Semaphore(1)  # the Internet Archive drops clients that open many connections
 FISCAL_BASE = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/"
 
 TOOL_SPECS = [
@@ -185,15 +187,21 @@ def change_table(values: list[float], steps: int, relative: bool) -> str:
             + "; ".join(out))
 
 
-def publication_lag(endpoint: str) -> timedelta:
-    """How long after record_date a Fiscal Data row is certainly public (backtests only)."""
-    if "/dts/" in endpoint:
-        return timedelta(days=2)  # published the next business day, 4 pm ET
+def newest_public_record(endpoint: str, now: datetime) -> date:
+    """Newest record_date of a Fiscal Data table that was certainly public at ``now`` (backtests only)."""
     if "/mts/" in endpoint:
-        return timedelta(days=16)  # published on the 8th business day of the next month
-    if endpoint.endswith("debt_to_penny"):
-        return timedelta(days=2)
-    return timedelta(days=45)
+        return (now - timedelta(days=16)).date()  # published on the 8th business day of the next month
+    if "/dts/" in endpoint or endpoint.endswith("debt_to_penny"):
+        # Published at 4 pm ET on the next business day: 22:00 UTC, one more day for a federal holiday.
+        day = now.date()
+        while True:
+            day -= timedelta(days=1)
+            release = day + timedelta(days=1)
+            while release.weekday() >= 5 or (release.month, release.day) in FEDERAL_HOLIDAYS:
+                release += timedelta(days=1)
+            if datetime(release.year, release.month, release.day, 22, tzinfo=timezone.utc) <= now:
+                return day
+    return (now - timedelta(days=45)).date()
 
 
 class Toolbox:
@@ -222,7 +230,7 @@ class Toolbox:
             result = f"Unknown tool {name}"
         else:
             try:
-                result = await asyncio.wait_for(handler(**args), 90)
+                result = await asyncio.wait_for(handler(**args), 400 if self.asof else 90)
                 ok = True
             except (SourceError, ValueError, TypeError, ZeroDivisionError, OverflowError, KeyError) as exc:
                 result = f"Tool error: {type(exc).__name__}: {str(exc)[:200]}"
@@ -317,7 +325,7 @@ class Toolbox:
         conditions = [filter.strip().strip(",")] if filter.strip() else []
         cutoff = None
         if self.asof:
-            cutoff = (self.now - publication_lag("/" + endpoint)).date().isoformat()
+            cutoff = newest_public_record("/" + endpoint, self.now).isoformat()
             conditions.append(f"record_date:lte:{cutoff}")
             if "record_date" not in fields:
                 fields = "record_date," + fields
@@ -355,7 +363,14 @@ class Toolbox:
         if not self.asof:
             async with httpx.AsyncClient(timeout=TIMEOUT, headers=UA) as client:
                 return passages(await fetch_page(client, url, 200_000), find)
-        return await self._archived_page(url, find)
+        async with ARCHIVE_GATE:
+            for wait in (5, 15, None):
+                try:
+                    return await self._archived_page(url, find)
+                except httpx.TransportError:
+                    if wait is None:
+                        raise
+                    await asyncio.sleep(wait)
 
     async def _archived_page(self, url: str, find: str) -> str:
         """Newest Internet Archive copy taken before asof; redirects to later copies are refused."""

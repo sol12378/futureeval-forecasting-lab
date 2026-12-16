@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 import agentic
-from agent_tools import Toolbox, calc, change_table, passages
+from agent_tools import Toolbox, calc, change_table, newest_public_record, passages
 from backtest import scoring
 from backtest.dataset import assign_splits
 
@@ -83,6 +83,14 @@ class AsOfTests(unittest.TestCase):
         self.assertNotIn("182.6", text)
         self.assertIn("404", text)
         self.assertIn("record_date:lte:2026-11-14", sent["filter"])
+
+    def test_daily_statement_appears_only_after_its_release(self):
+        utc = lambda *a: datetime(*a, tzinfo=timezone.utc)  # noqa: E731
+        dts = "/v1/accounting/dts/operating_cash_balance"
+        # Friday 27 Nov 2026 is published on Monday 30 Nov at 4 pm ET.
+        self.assertEqual(newest_public_record(dts, utc(2026, 11, 30, 18)).isoformat(), "2026-11-26")
+        self.assertEqual(newest_public_record(dts, utc(2026, 11, 30, 23)).isoformat(), "2026-11-29")
+        self.assertEqual(newest_public_record(dts, utc(2026, 11, 26, 23)).isoformat(), "2026-11-24")
 
     def test_fred_uses_the_vintage_of_the_day_before(self):
         box, sent = Toolbox(ASOF), {}
