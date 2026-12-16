@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: "keys = are the API keys alive; dataset = export resolved questions; run = replay a split; leak = do models remember outcomes (agents = models)"
+        description: "keys = are the API keys alive; dataset = export resolved questions; run = replay a split; leak = do models remember outcomes (agents = models); arms = compare procedures (agents = models)"
         type: choice
-        options: [keys, probe, dataset, run, leak]
+        options: [keys, probe, dataset, run, leak, arms]
         default: keys
       days:
         description: "dataset: how many days back"
@@ -86,7 +86,7 @@ jobs:
           path: dataset.json
           retention-days: 14
       - name: Load spend ledger
-        if: inputs.task == 'run' || inputs.task == 'leak'
+        if: inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms'
         env:
           LEDGER_DIR: ops_ledger
         run: bash scripts/ledger.sh pull
@@ -98,7 +98,7 @@ jobs:
           run-id: ${{ inputs.dataset_run }}
           github-token: ${{ github.token }}
       - name: Replay
-        if: inputs.task == 'run' || inputs.task == 'leak'
+        if: inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_API_KEY_2: ${{ secrets.ANTHROPIC_API_KEY_2 }}
@@ -122,11 +122,12 @@ jobs:
           TASK: ${{ inputs.task }}
         run: |
           if [ "$TASK" = leak ]; then uv run python -m backtest.leak_probe --models "$AGENTS" $EXTRA; exit; fi
+          if [ "$TASK" = arms ]; then uv run python -m backtest.arms --llms "$AGENTS" $EXTRA; exit; fi
           [ "$REFEREE" = none ] && REFEREE=""
           # EXTRA is split on purpose: it holds several flags
           uv run python -m backtest.run --split "$SPLIT" --agents "$AGENTS" --referee "$REFEREE" --only "$ONLY" $EXTRA
       - name: Keep the results
-        if: always() && (inputs.task == 'run' || inputs.task == 'leak')
+        if: always() && (inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: results
@@ -134,12 +135,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
       - name: Collect new ledger records
-        if: always() && (inputs.task == 'run' || inputs.task == 'leak')
+        if: always() && (inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms')
         env:
           LEDGER_DIR: ops_ledger
         run: bash scripts/ledger.sh collect ledger_out
       - name: Upload new ledger records
-        if: always() && (inputs.task == 'run' || inputs.task == 'leak')
+        if: always() && (inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ledger-records
@@ -152,7 +153,7 @@ jobs:
   # No third-party Python packages or LLM code run here.
   save_ledger:
     needs: backtest
-    if: ${{ always() && needs.backtest.result != 'skipped' && (inputs.task == 'run' || inputs.task == 'leak') }}
+    if: ${{ always() && needs.backtest.result != 'skipped' && (inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

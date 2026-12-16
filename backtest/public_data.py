@@ -60,8 +60,17 @@ def forecastbench(folder: str) -> list[dict]:
                 continue
             out[key] = {"id": f"fb:{q['source']}:{q['id']}", "source": q["source"], "asked": q["freeze_datetime"][:10],
                         "resolved": result["resolution_date"][:10], "price": price, "y": int(result["resolved_to"]),
+                        "title": q["question"], "series": "", "research": "",
                         "text": f"{q['question']}\n{str(q.get('background') or '')[:1200]}".strip()}
     return list(out.values())
+
+
+def _summaries(raw: str) -> str:
+    """The web summaries stored with the question when it was asked."""
+    try:
+        return "\n".join(f"- {s.get('title', '')}: {s.get('summary', '')}" for s in json.loads(raw))[:8000]
+    except (ValueError, TypeError, AttributeError):
+        return ""
 
 
 def prophet_arena(folder: str) -> list[dict]:
@@ -83,6 +92,7 @@ def prophet_arena(folder: str) -> list[dict]:
                 continue
             out.append({"id": f"pa:{r['submission_id']}", "source": "prophet_arena:" + r["category"],
                         "asked": r["snapshot_time"][:10], "resolved": r["close_time"][:10], "price": mids[name],
-                        "y": int(outcome[name]),
+                        "y": int(outcome[name]), "title": r["augmented_title"] or r["title"],
+                        "series": r["event_ticker"].split("-")[0], "research": _summaries(r["sources"]),
                         "text": f"{r['title']}\nOutcome in question: {name}\nRules: {str(r['rules'])[:800]}"})
     return out
