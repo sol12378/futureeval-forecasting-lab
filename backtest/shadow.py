@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -177,6 +178,7 @@ def main() -> None:
     parser.add_argument("--only", default="")
     parser.add_argument("--skip", default="", help="comma list of post ids already done")
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--sample", type=int, default=0, help="seeded random choice of this many questions")
     parser.add_argument("--parallel", type=int, default=4)
     parser.add_argument("--effort", default="medium")
     parser.add_argument("--out", default="results.json")
@@ -209,6 +211,8 @@ def main() -> None:
     assert os.environ.get("METACULUS_TOKEN") == "none", "the run step must not hold a real Metaculus token"
     rows = sorted((r for r in rows if (not args.only or r["post_id"] in ids(args.only)) and r["post_id"] not in ids(args.skip)),
                   key=lambda r: r["question_id"])
+    if args.sample:  # fixed random order, chosen before any outcome is known
+        rows = sorted(rows, key=lambda r: hashlib.sha256(f"shadow-2026-12-16:{r['post_id']}".encode()).hexdigest())[:args.sample]
     rows = rows[:args.limit] if args.limit else rows
     guard = BudgetGuard.from_env("backtest")
     pools = {p: KeyPool(p) for p in ("anthropic", "openai")}

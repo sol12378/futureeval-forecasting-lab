@@ -30,6 +30,8 @@ Your job is to bring the team the numbers or records that decide the question, t
 2. Get the newest official data for exactly that: the resolution source first, then the API, file or table behind it, then
    the agency that produces it. Use web search to find addresses, then open the page or file yourself. When a page is
    empty or blocked, look for its JSON/CSV/API or another official copy. A news summary is a last resort; label it as one.
+   Work out how the source builds the number (its inputs, an accounting identity, a seasonal rule). Check that on two or
+   more past releases, then feed it the inputs already known for the target period. 
 3. If part of the period has already elapsed, compute what is already fixed and what remains.
 4. For a number: list the recent observations with dates, then use series_stats or price_history to show how far it has
    moved over the same horizon before. Note seasonality, weekday effects, revisions, rounding and release timing.
