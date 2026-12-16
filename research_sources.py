@@ -2,9 +2,9 @@
 
 - tavily:  news/web search (TAVILY_API_KEY, 1,000 credits/month free)
 - exa:     neural web search with page text (EXA_API_KEY, $10/month free credit)
-- markets: prediction-market prices from Polymarket and Manifold (no key). Metaculus rules allow
-           using publicly available forecasts from other platforms; they are given to the model as a
-           reference prior, never copied.
+- markets: prices of prediction markets on the same event from Polymarket, Kalshi and Manifold (no
+           key; see market_search.py). Metaculus rules allow using publicly available forecasts from
+           other platforms; they are given to the model as evidence, never copied.
 - data:    official time series: FRED (FRED_API_KEY) and CoinGecko (no key), summarised as
            latest value + 1y range, chosen by a cheap LLM extraction step.
 - resolution_pages: the pages linked from the resolution criteria / fine print, read directly
@@ -30,6 +30,8 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
 import httpx
+
+import market_search
 
 # httpx logs every request URL at INFO. FRED only accepts its key as a query parameter and the
 # Actions logs of this repository are public, so request logging is silenced for good.
@@ -118,67 +120,9 @@ async def exa(question_text: str) -> str:
 
 
 # -------------------------------------------------------------------------- markets
-def _polymarket_lines(data: dict) -> list[str]:
-    lines = []
-    for event in (data.get("events") or [])[:4]:
-        for market in (event.get("markets") or [])[:3]:
-            if market.get("closed"):
-                continue
-            try:
-                outcomes = json.loads(market.get("outcomes") or "[]")
-                prices = [float(p) for p in json.loads(market.get("outcomePrices") or "[]")]
-            except (ValueError, TypeError):
-                continue
-            if not outcomes or len(outcomes) != len(prices):
-                continue
-            quoted = ", ".join(f"{o} {p:.0%}" for o, p in zip(outcomes, prices))
-            volume = float(market.get("volume") or 0)
-            lines.append(
-                f"- Polymarket: \"{market.get('question', event.get('title', ''))}\" -> {quoted}; "
-                f"volume ${volume:,.0f}; ends {str(market.get('endDate', ''))[:10]}"
-            )
-    return lines
-
-
-def _manifold_lines(data: list) -> list[str]:
-    lines = []
-    for market in (data or [])[:5]:
-        if market.get("isResolved"):
-            continue
-        prob = market.get("probability")
-        if prob is None:
-            continue
-        close = market.get("closeTime")
-        close_s = datetime.fromtimestamp(close / 1000, tz=timezone.utc).strftime("%Y-%m-%d") if close else "?"
-        lines.append(
-            f"- Manifold (play money): \"{market.get('question', '')}\" -> {float(prob):.0%}; "
-            f"traders {market.get('uniqueBettorCount', '?')}; closes {close_s}"
-        )
-    return lines
-
-
-async def markets(question_text: str) -> str:
-    query = search_query(question_text, 120)
-    async with httpx.AsyncClient(timeout=TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
-        poly = await client.get(
-            "https://gamma-api.polymarket.com/public-search",
-            params={"q": query, "limit_per_type": 4, "events_status": "active"},
-        )
-        mani = await client.get(
-            "https://api.manifold.markets/v0/search-markets",
-            params={"term": query, "limit": 5, "filter": "open", "sort": "score"},
-        )
-    lines = []
-    if poly.status_code == 200:
-        lines += _polymarket_lines(poly.json())
-    if mani.status_code == 200:
-        lines += _manifold_lines(mani.json())
-    if not lines:
-        return ""
-    return (
-        "Possibly related prediction markets (search matches; resolution criteria and dates may differ "
-        "from this question, so use only as a loose reference prior):\n" + "\n".join(lines)
-    )
+async def markets(question_text: str, resolution_criteria: str, closes: datetime | None,
+                  llm: Callable[[str], Awaitable[str]]) -> str:
+    return await market_search.find(question_text, resolution_criteria, closes, llm)
 
 
 # ----------------------------------------------------------------------------- data

@@ -933,7 +933,12 @@ class GuardedBot(FallTemplateBot2026):
         if source == "exa":
             return await research_sources_mod.exa(question.question_text)
         if source == "markets":
-            return await research_sources_mod.markets(question.question_text)
+            parser = self.get_llm("parser", "llm")
+            closes = question.scheduled_resolution_time or question.close_time
+            if closes is not None and closes.tzinfo is None:
+                closes = closes.replace(tzinfo=timezone.utc)
+            return await research_sources_mod.markets(
+                question.question_text, question.resolution_criteria or "", closes, parser.invoke)
         if source == "data":
             parser = self.get_llm("parser", "llm")
             return await research_sources_mod.data(question.question_text, question.resolution_criteria, parser.invoke)
@@ -1240,6 +1245,8 @@ def selfcheck() -> int:
     async def one(source, text, criteria):
         if source == "data":
             return await research_sources_mod.data(text, criteria, parser_llm.invoke)
+        if source == "markets":
+            return await research_sources_mod.markets(text, criteria, None, parser_llm.invoke)
         return await getattr(research_sources_mod, source)(text)
 
     for text, criteria in SELFCHECK_QUESTIONS:

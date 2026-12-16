@@ -41,33 +41,11 @@ class PureFunctionTests(unittest.TestCase):
         self.assertEqual(rs.fmt(0.000123), "0.000123")
         self.assertNotIn("e", rs.fmt(1.5e9))
 
-    def test_market_lines(self):
-        poly = {"events": [{"title": "E", "markets": [
-            {"question": "Will A?", "outcomes": '["Yes","No"]', "outcomePrices": '["0.12","0.88"]', "volume": "15000", "endDate": "2026-12-31T00:00:00Z"},
-            {"question": "closed", "closed": True, "outcomes": '["Yes","No"]', "outcomePrices": '["1","0"]'},
-            {"question": "broken", "outcomes": "nope", "outcomePrices": "[]"}]}]}
-        lines = rs._polymarket_lines(poly)
-        self.assertEqual(len(lines), 1)
-        self.assertIn("Yes 12%", lines[0])
-        mani = [{"question": "Will B?", "probability": 0.3, "uniqueBettorCount": 9, "closeTime": 1798675200000},
-                {"question": "resolved", "isResolved": True, "probability": 1.0}]
-        self.assertEqual(len(rs._manifold_lines(mani)), 1)
-
     def test_query_is_bounded(self):
         self.assertEqual(len(rs.search_query("word " * 500)), 380)
 
 
 class HttpTests(unittest.TestCase):
-    def test_markets_combines_sources_and_tolerates_errors(self):
-        def handler(request: httpx.Request):
-            if "polymarket" in request.url.host:
-                return httpx.Response(500)
-            return httpx.Response(200, json=[{"question": "Will B?", "probability": 0.42, "closeTime": None}])
-        with patch.object(rs.httpx, "AsyncClient", mock_client(handler)):
-            text = asyncio.run(rs.markets("Will B happen before 2027?"))
-        self.assertIn("Manifold", text)
-        self.assertIn("42%", text)
-
     def test_tavily_and_exa_format(self):
         def handler(request: httpx.Request):
             if request.url.host == "api.tavily.com":
