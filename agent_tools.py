@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from research_sources import SourceError, _key, fetch_page, fmt, html_to_text
+from research_sources import SourceError, _key, _resolve_public, fetch_page, fmt, html_to_text
 
 TIMEOUT = httpx.Timeout(45.0, connect=15.0)
 UA = {"User-Agent": "futureeval-forecasting-lab (open-source Metaculus bot)"}
@@ -358,9 +358,13 @@ class Toolbox:
     async def t_open_page(self, url: str, find: str) -> str:
         if urlparse(url).scheme not in ("http", "https") or len(url) > 600:
             raise ValueError("invalid URL")
-        if (urlparse(url).hostname or "").endswith("metaculus.com"):
+        host = (urlparse(url).hostname or "").rstrip(".").lower()
+        if host == "metaculus.com" or host.endswith(".metaculus.com"):
             raise ValueError("Metaculus pages are not a data source")
         if not self.asof:
+            # Refuse non-public addresses before any request. fetch_page's direct GET checks again,
+            # pins the checked IP and re-checks every redirect hop (research_sources._safe_get).
+            await _resolve_public(url)
             async with httpx.AsyncClient(timeout=TIMEOUT, headers=UA) as client:
                 return passages(await fetch_page(client, url, 200_000), find)
         async with ARCHIVE_GATE:

@@ -125,6 +125,18 @@ class AsOfTests(unittest.TestCase):
             text = asyncio.run(box.call("fred_search", {"text": "cpi"}))
         self.assertNotIn("SECRET", text)
 
+    def test_live_pages_refuse_internal_addresses_before_any_request(self):
+        from unittest.mock import AsyncMock
+
+        with patch("agent_tools.fetch_page", AsyncMock(return_value="page")) as fetch:
+            for url in ("http://127.0.0.1/", "http://169.254.169.254/latest/meta-data", "http://10.0.0.5/",
+                        "http://[::1]/", "http://localhost./", "file:///etc/passwd",
+                        "https://www.metaculus.com./questions/1/", "https://METACULUS.com/"):
+                text = asyncio.run(Toolbox().call("open_page", {"url": url, "find": ""}))
+                self.assertIn("Tool error", text, url)
+            fetch.assert_not_called()
+            self.assertEqual(asyncio.run(Toolbox().call("open_page", {"url": "https://8.8.8.8/", "find": ""})), "page")
+
     def test_helpers(self):
         self.assertIn("50%", change_table([float(i % 7 + 1) for i in range(60)], 2, True))
         self.assertIn("needle", passages("x " * 9000 + "needle" + " y" * 9000, "needle", 2000))
