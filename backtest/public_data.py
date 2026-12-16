@@ -88,11 +88,17 @@ def prophet_arena(folder: str) -> list[dict]:
             if not mids:
                 continue
             name = min(sorted(mids), key=lambda k: abs(mids[k] - 0.5))
-            if outcome[name] not in (0, 1):
+            # The stored rules belong to the event's first market, not to the outcome picked here. Say so, and skip
+            # the few whose rules describe something else entirely.
+            if outcome[name] not in (0, 1) or "qualifying event" in str(r["rules"]):
                 continue
             out.append({"id": f"pa:{r['submission_id']}", "source": "prophet_arena:" + r["category"],
                         "asked": r["snapshot_time"][:10], "resolved": r["close_time"][:10], "price": mids[name],
                         "y": int(outcome[name]), "title": r["augmented_title"] or r["title"],
                         "series": r["event_ticker"].split("-")[0], "research": _summaries(r["sources"]),
-                        "text": f"{r['title']}\nOutcome in question: {name}\nRules: {str(r['rules'])[:800]}"})
+                        "text": (f"{r['augmented_title'] or r['title']}\nOutcome in question: {name}\n"
+                                 f"This resolves Yes if the outcome in question, \"{name}\", happens. The rules below were written "
+                                 "for another outcome of the same event, so they may name a different answer or number: take "
+                                 "the date, source and conditions from them, and apply these to the outcome in question.\n"
+                                 f"Rules: {str(r['rules'])[:800]}")})
     return out

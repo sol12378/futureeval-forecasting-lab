@@ -1,8 +1,8 @@
 """Splits for the public question pool. Everything here is decided before any method is scored.
 
 Related questions (same series, or near-identical titles) form one group and never straddle a split.
-- pre    settled before the models' training cutoff: may be learned from (after removing what a model
-         remembers), never used to judge
+- pre    settled before the models' training cutoff: never used to judge, and by default not learned from either: even without the
+         questions a model says it remembers, calibration fitted on them made later forecasts worse
 - cv     settled after the cutoff: learned from and judged by cross-validation
 - T1..T3 sealed blocks, each opened once, for one chosen method
 - purged pre/cv questions whose group also has a sealed member

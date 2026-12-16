@@ -39,3 +39,31 @@ class FoldTests(unittest.TestCase):
         for arm in arms.STEPS:
             self.assertEqual("40%" in arms.prompt(self.rows[0], arm), arm == "market")
         self.assertEqual(arms.parse("x\nProbability: 12.5%"), 0.125)
+
+
+class ProphetArenaTextTests(unittest.TestCase):
+    def test_the_question_names_its_own_outcome_not_the_one_in_the_rules(self):
+        import csv
+        import json
+        import os
+        import tempfile
+
+        from backtest import public_data
+
+        with tempfile.TemporaryDirectory() as folder:
+            fields = ["submission_id", "title", "augmented_title", "category", "snapshot_time", "close_time", "event_ticker",
+                      "sources", "rules", "market_data", "market_outcome"]
+            with open(os.path.join(folder, "subset_data_3000.csv"), "w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fields)
+                writer.writeheader()
+                base = dict.fromkeys(fields, "") | {
+                    "submission_id": "1", "title": "Growth?", "category": "Companies", "sources": "[]",
+                    "snapshot_time": "2026-07-01T00", "close_time": "2026-08-01T00", "event_ticker": "G-1",
+                    "rules": "If growth is above 0%, then Yes.", "market_outcome": json.dumps({"Above 3.5%": 0}),
+                    "market_data": json.dumps({"Above 3.5%": {"yes_bid": 40, "yes_ask": 44}})}
+                writer.writerow(base)
+                writer.writerow(base | {"submission_id": "2", "rules": "If a qualifying event does not occur, then Yes."})
+            rows = public_data.prophet_arena(folder)
+        self.assertEqual([r["id"] for r in rows], ["pa:1"])
+        self.assertIn('resolves Yes if the outcome in question, "Above 3.5%"', rows[0]["text"])
+        self.assertIn("another outcome of the same event", rows[0]["text"])

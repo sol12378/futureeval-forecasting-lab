@@ -11,6 +11,8 @@ import json
 import re
 import tempfile
 
+from backtest import leak_probe
+
 # name -> (provider, model, parameters). Adding a model here is all it takes to learn and test on it.
 LLMS = {
     "haiku": ("anthropic", "anthropic/claude-haiku-5-5", {"reasoning_effort": "low"}),
@@ -56,6 +58,8 @@ A prediction market on exactly this question currently gives {price:.0%} for Yes
 
 
 def prompt(q: dict, arm: str) -> str:
+    if arm == "recall":  # asks whether the model remembers the outcome; needed before learning from old questions
+        return leak_probe.recall_prompt(q)
     research = q["research"] or "(no research available)"
     return (f"You are a professional forecaster.\n\nQuestion (asked on {q['asked']}, settled by {q['resolved']}):\n{q['text']}\n\n"
             f"Your research assistant says:\n{research}\n\nToday is {q['asked']}. Use only what can be known today.\n\n"
@@ -88,7 +92,8 @@ async def run(rows, llms, arms, parallel, call, guard, save) -> dict:
                 guard.assert_can_spend("procedure test")
                 response = await call(provider, model=model, max_tokens=8000,
                                       messages=[{"role": "user", "content": prompt(q, arm)}], **extra)
-                out[q["id"]][f"{name}:{arm}"] = parse(response.choices[0].message.content)
+                text = response.choices[0].message.content
+                out[q["id"]][f"{name}:{arm}"] = leak_probe.parse("recall", text or "") if arm == "recall" else parse(text)
             except Exception as exc:  # noqa: BLE001 - count and go on
                 key = f"{name}:{arm}:{type(exc).__name__}"
                 errors[key] = errors.get(key, 0) + 1
@@ -108,6 +113,7 @@ def main() -> None:
     parser.add_argument("--arms", default=",".join(STEPS))
     parser.add_argument("--splits", default="cv", help="cv, or ONE sealed block (T1, T2, T3) for the final check of a loop")
     parser.add_argument("--pre", type=int, default=900)
+    parser.add_argument("--only", default="", help="id prefix, e.g. pa: to redo one dataset")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--parallel", type=int, default=60)
     parser.add_argument("--out", default="results.json")
@@ -122,6 +128,7 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as folder:
         rows = pool(folder, splits, args.pre if splits == {"cv"} else 0)
+    rows = [r for r in rows if r["id"].startswith(args.only)]
     rows = rows[-args.limit:] if args.limit else rows
     llms, arms = args.llms.split(","), args.arms.split(",")
     print(f"{len(rows)} questions, {llms}, {arms}, splits {sorted(splits)}")

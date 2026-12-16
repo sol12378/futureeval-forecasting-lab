@@ -235,12 +235,14 @@ def main() -> None:
     parser.add_argument("answers", nargs="+")
     parser.add_argument("--folder", required=True, help="where the public datasets are cached")
     parser.add_argument("--llms", required=True)
+    parser.add_argument("--learn-from-old", action="store_true",
+                        help="also learn from questions settled before the cutoff (measured: makes models look too reliable)")
     parser.add_argument("--market", action="store_true", help="also allow methods that see the market price")
     parser.add_argument("--repeats", type=int, default=40)
     parser.add_argument("--top", type=int, default=8)
     parser.add_argument("--out", default="")
     args = parser.parse_args()
-    rows, answers = load(args.answers, args.folder, {"pre", "cv"})
+    rows, answers = load(args.answers, args.folder, {"pre", "cv"} if args.learn_from_old else {"cv"})
     data = Data(rows, answers, args.llms.split(","))
     print(f"{len(rows)} questions ({int(data.pre.sum())} before the cutoff), usable before the cutoff: "
           + ", ".join(f"{m} {int((data.usable[m] & data.pre).sum())}" for m in data.llms))
