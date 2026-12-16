@@ -8,11 +8,10 @@ from __future__ import annotations
 import csv
 import json
 import os
-import re
+from datetime import date, timedelta
 
 import requests
 
-FB_API = "https://api.github.com/repos/forecastingresearch/forecastbench-datasets/contents/datasets/question_sets"
 FB_RAW = "https://raw.githubusercontent.com/forecastingresearch/forecastbench-datasets/main/datasets"
 PA_CSV = "https://huggingface.co/datasets/prophetarena/Prophet-Arena-Subset-3000/resolve/main/subset_data_3000.csv"
 MARKETS = ("polymarket", "kalshi", "manifold", "metaculus", "infer")
@@ -34,8 +33,9 @@ def _json(url: str, folder: str):
 
 
 def forecastbench(folder: str) -> list[dict]:
-    names = [x["name"] for x in requests.get(FB_API, timeout=60).json()]
-    rounds = sorted(n[:10] for n in names if re.fullmatch(r"\d{4}-\d\d-\d\d-llm\.json", n))
+    # One round every two weeks; dates without a round answer 404 and are skipped.
+    first, last = date(2025, 3, 2), date(2026, 12, 6)  # fixed end: the split must not change between runs
+    rounds = ["2024-07-21"] + [str(first + timedelta(days=d)) for d in range(0, (last - first).days + 1, 14)]
     out: dict[tuple, dict] = {}
     for day in rounds:
         try:
