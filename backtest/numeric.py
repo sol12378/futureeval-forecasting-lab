@@ -271,7 +271,7 @@ def main() -> None:
     rows, failed = series_data.build(args.folder)
     rows = [q for q in rows if q["split"] == args.split]
     rows = rows[:: max(1, len(rows) // args.limit)][: args.limit] if args.limit else rows
-    print(f"{len(rows)} questions ({args.split}), fingerprint {series_data.fingerprint(rows)}, sources failed: {failed}")
+    print(f"{len(rows)} questions ({args.split}), fingerprint {series_data.fingerprint(rows)}, sources failed: {failed}", flush=True)
     guard = BudgetGuard.from_env("backtest")
     pools = {p: KeyPool(p) for p in ("anthropic", "openai")}
     guard.attach_key_pools(pools)

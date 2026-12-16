@@ -41,12 +41,13 @@ CITIES = {"New York": (40.71, -74.01), "London": (51.51, -0.13), "Tokyo": (35.68
 STATES = {"California": "06", "Texas": "48", "Florida": "12", "Colorado": "08", "Georgia": "13", "New York": "36"}
 
 
-def _get(url: str, folder: str) -> str:
+def _get(url: str, folder: str, secret: dict | None = None) -> str:
+    """Text of a page, cached. `secret` parameters are sent but never appear in a file name or an error."""
     path = os.path.join(folder, "ts_" + hashlib.sha256(url.encode()).hexdigest()[:20])
     if not os.path.exists(path):
-        for attempt in range(4):
+        for attempt in range(3):
             try:
-                response = requests.get(url, timeout=90, headers={"User-Agent": "forecasting-backtest (open-source)"})
+                response = requests.get(url, params=secret, timeout=40, headers={"User-Agent": "forecasting-backtest (open-source)"})
                 if response.status_code == 200:
                     break
             except requests.RequestException:
@@ -82,7 +83,13 @@ def load_series(folder: str) -> tuple[list[dict], list[str]]:
             failed.append(f"{label}: {type(exc).__name__}")
 
     def fred(sid, name, unit, family):
-        rows = list(csv.reader(io.StringIO(_get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd={START}", folder))))[1:]
+        key = (os.environ.get("FRED_API_KEY") or "").strip()
+        if key:  # the plain CSV download hangs from GitHub's servers
+            found = json.loads(_get(f"https://api.stlouisfed.org/fred/series/observations?series_id={sid}&observation_start={START}&file_type=json",
+                                    folder, {"api_key": key}))["observations"]
+            rows = [(o["date"], o["value"]) for o in found]
+        else:
+            rows = list(csv.reader(io.StringIO(_get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd={START}", folder))))[1:]
         values = [(d, v) for d, v in rows if v not in ("", ".")]
         decimals = max(len(v.split(".")[1]) if "." in v else 0 for _, v in values)
         add(f"fred:{sid}", name, unit, family, 10.0 ** -decimals, [(d, float(v)) for d, v in values])
