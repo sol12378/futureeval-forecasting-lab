@@ -27,6 +27,9 @@ MODELS = {
     "opus": "anthropic/claude-opus-5-5",
     "fable": "anthropic/claude-fable-5-2",
     "gpt": "openai/gpt-6.2-sol",
+    # Cheap stand-ins for screening ideas in the backtest, never for live forecasts.
+    "haiku": "anthropic/claude-haiku-5-5",
+    "luna": "openai/gpt-6-luna",
 }
 PERCENTILES = (1, 2.5, 5, 10, 20, 40, 50, 60, 80, 90, 95, 97.5, 99)
 MAX_ROUNDS = 9
