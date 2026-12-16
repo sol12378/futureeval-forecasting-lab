@@ -66,7 +66,8 @@ TOOL_SPECS = [
                     "required": ["title", "find"], "additionalProperties": False}},
     {"name": "open_page",
      "description": "Read a public web page or text/JSON/CSV file by URL (resolution sources, official releases, "
-                    "data files). `find`: words to locate; returns the passages around them. Empty string returns the start.",
+                    "data files, APIs). `find`: words to locate; returns the passages around them. Empty string returns "
+                    "the start; TAIL returns the end (newest rows of most data files).",
      "parameters": {"type": "object", "properties": {"url": {"type": "string"}, "find": {"type": "string"}},
                     "required": ["url", "find"], "additionalProperties": False}},
     {"name": "earthquakes",
@@ -151,6 +152,8 @@ def calc(expression: str) -> float:
 def passages(text: str, find: str, limit: int = MAX_OUT) -> str:
     """The parts of a long text around the searched words (or its start)."""
     text = text.strip()
+    if find == "TAIL":
+        return text[-limit:]
     words = [w for w in re.findall(r"[\w.%$-]{3,}", (find or "").lower())][:8]
     if not words or len(text) <= limit:
         return text[:limit]
@@ -224,7 +227,7 @@ class Toolbox:
         key = name + json.dumps(args, sort_keys=True)
         if key in self._cache:
             return self._cache[key]
-        handler = {spec["name"]: getattr(self, "t_" + spec["name"]) for spec in TOOL_SPECS}.get(name)
+        handler = {name: getattr(self, "t_" + name) for name in (*(spec["name"] for spec in TOOL_SPECS), "series_stats")}.get(name)
         ok = False
         if handler is None:
             result = f"Unknown tool {name}"
@@ -255,6 +258,12 @@ class Toolbox:
         if resp.status_code >= 400:
             raise SourceError(f"{name} HTTP {resp.status_code}")
         return resp.json()
+
+    async def t_series_stats(self, values: list[float], steps_ahead: int, relative: bool) -> str:
+        numbers = [float(v) for v in values]
+        if not 8 <= len(numbers) <= 500 or not all(map(math.isfinite, numbers)):
+            raise ValueError("need 8 to 500 finite numbers, oldest first")
+        return change_table(numbers, steps_ahead, relative)
 
     async def t_calc(self, expression: str) -> str:
         return f"{calc(expression):.10g}"
