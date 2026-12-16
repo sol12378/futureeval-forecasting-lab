@@ -82,6 +82,8 @@ def rules(row: dict, got: dict[int, object]) -> dict:
             out[f"{name} {how}"] = f
             for w in (0.05, 0.1):
                 out[f"{name} {how} +wide {w:.0%}"] = widen(as_question(row), f, row["type"], w)
+    # Chosen on train + valid before test was opened: Claude counts double, except for numbers.
+    out["CANDIDATE"] = out["4:4 median" if row["type"] in scoring.CONTINUOUS else "claude x2 median"]
     return out
 
 
@@ -100,7 +102,10 @@ def main() -> None:
         if len(HEADING.findall(row["comment"])) != 8 or len(got) < 7:
             continue
         used += 1
-        base = rules(row, got)
+        try:
+            base = rules(row, got)
+        except KeyError:
+            continue  # one provider missing entirely
         old = row["forecast_values"]
         table.setdefault("(rebuilt 4:4 median vs submitted)", []).append((row["type"], scoring.delta(row, base["4:4 median"], old)))
         for name, f in base.items():

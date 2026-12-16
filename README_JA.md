@@ -60,7 +60,7 @@ GitHub Actionsのジョブが失敗すると、リポジトリ所有者にメー
 | Variable（任意） | `CLAUDE_MONTHLY_BUDGET_PER_KEY_USD` / `GPT_MONTHLY_BUDGET_PER_KEY_USD` | キー1本あたりの月上限。既定は200 / 100。`400,200` のようにキーごとにも指定可 |
 | Variable（任意） | `CLAUDE_KEY_ORDER` / `GPT_KEY_ORDER` | キーを使う順番。`2,1` = キー2を先に使い、切れたらキー1。`2` = キー2だけ。未設定は 1→2。Secretを入れ替えずに切り替えられる |
 | Variable（任意） | `CLAUDE_EXTRA_PASSES` | 1問ごとの Claude 追加調査の回数（0〜8、既定0）。1回目は集めた調査の事実確認、2回目以降は基準率・解決ソース・反対シナリオ・専門家/市場予測・日程・直近7日・成立条件の観点別Web検索 |
-| Variable（任意） | `CLAUDE_SPEND_PACE` | Claude クレジットを期限までに使い切る自動調整。毎月なら `slot=1;usd=200;monthly=true`（その月の $200 を日本時間の翌月1日0時までに）。一回限りなら `slot=2;usd=168;from=...Z;until=...Z`。毎回「残額 ÷（今開いている問題数＋期限までの見込み問題数）」から追加調査の回数を決める。見込み問題数は直近14日の提出実績から自動推定（`per_day` で固定も可）。毎月モードでは予算の70%での縮小をせず100%まで使い、使い切ったらその月の残りは GPT だけで予測を続ける（提出は止めない） |
+| Variable（任意） | `CLAUDE_SPEND_PACE` | Claude クレジットを期限までに使い切る自動調整。毎月なら `slot=1;usd=200;monthly=true`（その月の $200 を日本時間の翌月1日0時までに）。2本のキーを合算するなら `slot=1,2;usd=377;monthly=true`。一回限りなら `slot=2;usd=168;from=...Z;until=...Z`。毎回「残額 ÷（今開いている問題数＋期限までの見込み問題数）」から追加調査の回数を決める。見込み問題数は直近14日の提出実績から自動推定（`per_day` で固定も可）。毎月モードでは予算の70%での縮小をせず100%まで使い、使い切ったらその月の残りは GPT だけで予測を続ける（提出は止めない） |
 | Variable（任意） | `BUDGET_SOFT_RATIO` / `BUDGET_HARD_RATIO` / `RUN_COST_CAP_USD` | 既定は0.70 / 0.90 / 30 |
 | Variable（任意） | `CLAUDE_MODEL` / `GPT_MODEL` | モデルの差し替え（litellmで料金を計算できるモデルに限る） |
 | Variable（任意） | `GPT_REASONING_EFFORT` | GPTの推論量。既定 `low`（none/low/medium/high/xhigh/max） |
@@ -118,6 +118,23 @@ GitHub Actionsのジョブが失敗すると、リポジトリ所有者にメー
 | `Test Bot` | 手動。Bot Testing Areaで予測（`plan`/`research`を指定して構成を試せる） |
 
 予測の構成（既定）：リサーチは Claude Web検索・GPT Web検索・Tavily・Exa・予測市場・公式データ（FRED/CoinGecko）・解決基準ページの直接読み込み（Jina Reader、公開IPのみ）を並列実行し、その後 GPT が不足・古い・矛盾する事実を追加検索で補う（`RESEARCH_GAP_FILL`、既定 true）。予測は Claude Opus 5.5（effort=xhigh）×4 と GPT-6.2 Sol（reasoning=high）×4 の中央値（`FORECASTER_PLAN` は最大9）。数値・日付問題は13パーセンタイル（2.5〜97.5）、失点防止の注意書き、多肢選択の最低1%を適用。
+
+## 過去問での検証（2026-12-16）
+
+`backtest.yaml` は、確定済みの問題だけを使って予測方式を比べる。提出も公開中の問題の予測もしない。
+
+- **漏れ対策**: 調査文は予測時に投稿したものを使う。`agent_tools.py` のデータ取得は、予測時刻までに公表されていた値・版・ページ控えだけを返す（コードで強制）。
+- **採点**: Metaculus の spot peer score の変化量を厳密に計算する（72問すべてで公式の baseline score と一致）。
+- **分割**: train 21 / valid 21 / test 30 問。シード固定で、似た問題は同じ組に入れる。
+
+| 案 | train | valid | test |
+|---|---|---|---|
+| 道具を持つ4エージェント（`agentic.py`）単独・中央値 | −3.6 | −2.8 | 未使用（valid で不採用） |
+| 同・平均を現行方式と混ぜる | −0.9 | −1.0 | 未使用 |
+| Yes/No・選択式だけ Claude を2倍に数える | +1.0 | +1.4 | −0.07（標準誤差 0.61） |
+
+数値は1問あたりの点差（現行比）。**どれも採用しない。** エージェント方式は既定オフのまま残す。
+限界: 過去ページの控えは約6分の1しか読めず、その場での Web 検索も使えないため、本番での効果はこの検証では測れない。
 
 ## 公開リポジトリの秘密・個人情報対策
 
