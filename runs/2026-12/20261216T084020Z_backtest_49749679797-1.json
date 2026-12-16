@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run_id": "49749679797",
+  "run_attempt": "1",
+  "mode": "backtest",
+  "started_at": "2026-12-16T08:05:30.040530+00:00",
+  "finished_at": "2026-12-16T08:40:20.116615+00:00",
+  "cost_usd": {
+    "anthropic": 6.370879,
+    "openai": 4.408703
+  },
+  "unknown_provider_cost_usd": 0.0,
+  "unpriced_calls": 0,
+  "research_failures": 0,
+  "asknews_calls": 0,
+  "key_slot": {
+    "anthropic": 2,
+    "openai": 1
+  },
+  "cost_by_key_slot": {
+    "anthropic": {
+      "2": 6.370879
+    },
+    "openai": {
+      "1": 4.408703
+    }
+  },
+  "questions": [],
+  "notes": [
+    "arms n=1430 haiku,luna live,live2,base_rate,belief,opposite,plain,market cv"
+  ]
+}
