@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run_id": "49742548650",
+  "run_attempt": "1",
+  "mode": "backtest",
+  "started_at": "2026-12-16T07:19:15.748511+00:00",
+  "finished_at": "2026-12-16T07:39:11.620260+00:00",
+  "cost_usd": {
+    "anthropic": 7.171553,
+    "openai": 2.905002
+  },
+  "unknown_provider_cost_usd": 0.0,
+  "unpriced_calls": 0,
+  "research_failures": 0,
+  "asknews_calls": 0,
+  "key_slot": {
+    "anthropic": 2,
+    "openai": 1
+  },
+  "cost_by_key_slot": {
+    "anthropic": {
+      "2": 7.171553
+    },
+    "openai": {
+      "1": 2.905002
+    }
+  },
+  "questions": [],
+  "notes": [
+    "leak probe n=5513 haiku,luna,haiku45,gpt41mini"
+  ]
+}
