@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import json
 import os
+import time
 from datetime import datetime, timezone
 
 from backtest import scoring
@@ -42,7 +43,18 @@ async def replay(rows: list[dict], args, guard, call) -> list[dict]:
     referee = agentic.parse_specs(args.referee)[0] if args.referee else None
     gate = asyncio.Semaphore(args.parallel)
 
+    started, finished = time.time(), []
+
     async def one(row: dict) -> dict:
+        result = await attempt(row)
+        finished.append(result)
+        print(f"[{(time.time() - started) / 60:.1f} min] {len(finished)}/{len(rows)} post {row['post_id']} "
+              f"{result.get('error') or result['method']} ${result.get('cost', 0):.2f}", flush=True)
+        with open(args.out, "w", encoding="utf-8") as f:  # keep what is paid for if the job is cut short
+            json.dump({"args": vars(args), "results": finished}, f, ensure_ascii=False)
+        return result
+
+    async def attempt(row: dict) -> dict:
         async with gate:
             out = {k: row[k] for k in ("post_id", "question_id", "title", "type", "project", "asof", "resolution", "split")}
             out["old_spot_peer"] = row["scores"]["spot_peer_score"]

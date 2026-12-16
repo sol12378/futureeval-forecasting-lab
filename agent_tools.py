@@ -27,7 +27,7 @@ UA = {"User-Agent": "futureeval-forecasting-lab (open-source Metaculus bot)"}
 BROWSER_UA = {"User-Agent": "Mozilla/5.0 (compatible; futureeval-forecasting-lab)"}
 MAX_OUT = 9000
 FEDERAL_HOLIDAYS = {(10, 12), (11, 11), (11, 26), (12, 25), (1, 1)}  # season 2026-27
-ARCHIVE_GATE = asyncio.Semaphore(1)  # the Internet Archive drops clients that open many connections
+ARCHIVE_GATE = asyncio.Semaphore(4)  # the Internet Archive drops clients that open many connections
 FISCAL_BASE = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/"
 
 TOOL_SPECS = [
@@ -230,7 +230,7 @@ class Toolbox:
             result = f"Unknown tool {name}"
         else:
             try:
-                result = await asyncio.wait_for(handler(**args), 400 if self.asof else 90)
+                result = await asyncio.wait_for(handler(**args), 150 if self.asof else 90)
                 ok = True
             except (SourceError, ValueError, TypeError, ZeroDivisionError, OverflowError, KeyError) as exc:
                 result = f"Tool error: {type(exc).__name__}: {str(exc)[:200]}"
