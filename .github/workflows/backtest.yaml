@@ -4,16 +4,40 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: "keys = are the API keys alive; dataset = export resolved questions"
+        description: "keys = are the API keys alive; dataset = export resolved questions; run = replay a split"
         type: choice
-        options: [keys, dataset]
+        options: [keys, dataset, run]
         default: keys
       days:
         description: "dataset: how many days back"
         default: "30"
+      dataset_run:
+        description: "run: id of the dataset run to replay (keeps the split frozen)"
+        default: ""
+      split:
+        description: "run: train, valid or test"
+        type: choice
+        options: [train, valid, test]
+        default: train
+      agents:
+        description: "run: forecasters, e.g. opus:high,opus:high,fable:high,gpt:high"
+        default: "opus:high,opus:high,fable:high,gpt:high"
+      referee:
+        description: "run: referee, e.g. opus:high (none = no referee)"
+        default: "opus:high"
+      only:
+        description: "run: post ids, comma separated (empty = whole split)"
+        default: ""
+      extra:
+        description: "run: more flags, e.g. --no-tools or --limit 5"
+        default: ""
+      cap_usd:
+        description: "run: stop starting questions above this cost"
+        default: "15"
 
 permissions:
   contents: read
+  actions: read # download the dataset artifact of an earlier run
 
 concurrency:
   group: futureeval-backtest
@@ -22,7 +46,7 @@ concurrency:
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -56,3 +80,90 @@ jobs:
           name: dataset
           path: dataset.json
           retention-days: 14
+      - name: Load spend ledger
+        if: inputs.task == 'run'
+        env:
+          LEDGER_DIR: ops_ledger
+        run: bash scripts/ledger.sh pull
+      - name: Fetch the frozen dataset
+        if: inputs.task == 'run'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dataset
+          run-id: ${{ inputs.dataset_run }}
+          github-token: ${{ github.token }}
+      - name: Replay
+        if: inputs.task == 'run'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY_2: ${{ secrets.ANTHROPIC_API_KEY_2 }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY_2: ${{ secrets.OPENAI_API_KEY_2 }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          CLAUDE_MONTHLY_BUDGET_PER_KEY_USD: ${{ vars.CLAUDE_MONTHLY_BUDGET_PER_KEY_USD || '200' }}
+          GPT_MONTHLY_BUDGET_PER_KEY_USD: ${{ vars.GPT_MONTHLY_BUDGET_PER_KEY_USD || '100' }}
+          CLAUDE_KEY_ORDER: "2,1" # live forecasts start on key 1
+          GPT_KEY_ORDER: "1,2"
+          BUDGET_SOFT_RATIO: ${{ vars.BUDGET_SOFT_RATIO || '0.70' }}
+          BUDGET_HARD_RATIO: ${{ vars.BUDGET_HARD_RATIO || '0.90' }}
+          RUN_COST_CAP_USD: ${{ inputs.cap_usd }}
+          LEDGER_DIR: ops_ledger
+          REQUIRE_LEDGER: "true"
+          SPLIT: ${{ inputs.split }}
+          AGENTS: ${{ inputs.agents }}
+          REFEREE: ${{ inputs.referee }}
+          ONLY: ${{ inputs.only }}
+          EXTRA: ${{ inputs.extra }}
+        run: |
+          [ "$REFEREE" = none ] && REFEREE=""
+          # EXTRA is split on purpose: it holds several flags
+          uv run python -m backtest.run --split "$SPLIT" --agents "$AGENTS" --referee "$REFEREE" --only "$ONLY" $EXTRA
+      - name: Keep the results
+        if: always() && inputs.task == 'run'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: results
+          path: results.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Collect new ledger records
+        if: always() && inputs.task == 'run'
+        env:
+          LEDGER_DIR: ops_ledger
+        run: bash scripts/ledger.sh collect ledger_out
+      - name: Upload new ledger records
+        if: always() && inputs.task == 'run'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ledger-records
+          path: ledger_out/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Separate, minimal job: the only one holding a write token. It checks out this repo,
+  # validates the records produced above and appends them to the ops-ledger branch.
+  # No third-party Python packages or LLM code run here.
+  save_ledger:
+    needs: backtest
+    if: ${{ always() && needs.backtest.result != 'skipped' && inputs.task == 'run' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      LEDGER_DIR: ops_ledger
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Download new ledger records
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ledger-records
+          path: ledger_in
+      - name: Append records to ops-ledger
+        if: ${{ steps.download.outcome == 'success' }}
+        run: |
+          bash scripts/ledger.sh pull
+          bash scripts/ledger.sh ingest ledger_in
+          bash scripts/ledger.sh push

@@ -72,7 +72,16 @@ def assign_splits(rows: list[dict]) -> dict[int, str]:
     return out
 
 
+def clean_post(post: dict) -> dict:
+    """The post as published: no aggregate forecasts, scores, resolution or our own forecasts."""
+    post = {k: v for k, v in post.items() if k not in ("comment_count", "vote", "forecasts_count", "nr_forecasters")}
+    hidden = ("aggregations", "my_forecasts", "resolution", "actual_resolve_time", "resolution_set_time")
+    post["question"] = {k: v for k, v in post["question"].items() if k not in hidden}
+    return post
+
+
 def build(days: int) -> list[dict]:
+    import requests
     from metaculus_bot_review.client import ReviewClient
     from metaculus_bot_review.outcomes import get_recently_resolved_outcomes
     from metaculus_bot_review.report_parsing import split_sections
@@ -83,7 +92,10 @@ def build(days: int) -> list[dict]:
     for o in get_recently_resolved_outcomes(days, client):
         if not (o.forecasted and o.scores and o.scores.spot_peer_score is not None and o.resolution):
             continue
-        post = client.get_post_json(o.post_id)
+        client._sleep_between_requests()
+        response = requests.get(f"{client.base_url}/posts/{o.post_id}/", timeout=client.timeout, **client._get_auth_headers())
+        response.raise_for_status()
+        post = response.json()
         q = post.get("question") or {}
         if q.get("id") != o.question_id:
             continue  # group / conditional questions are not in these tournaments today
@@ -107,6 +119,7 @@ def build(days: int) -> list[dict]:
             "spot_scoring_time": str(o.spot_scoring_time), "asof": str(comment.created_at),
             "resolution": q.get("resolution"), "forecast_values": history[0].get("forecast_values"),
             "n_forecast_versions": len(history), "scores": o.scores.model_dump(mode="json"),
+            "post": clean_post(post),
             "research": split_sections(comment.text).get("research", ""), "comment": comment.text,
         })
     splits = assign_splits(rows)
