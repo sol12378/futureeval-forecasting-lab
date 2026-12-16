@@ -1,0 +1,58 @@
+name: Backtest on resolved questions
+# Replays already resolved questions only. Never forecasts or posts anything on Metaculus.
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "keys = are the API keys alive; dataset = export resolved questions"
+        type: choice
+        options: [keys, dataset]
+        default: keys
+      days:
+        description: "dataset: how many days back"
+        default: "30"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: futureeval-backtest
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install locked dependencies
+        run: uv sync --locked --group integrations
+      - name: Check the API keys
+        if: inputs.task == 'keys'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY_2: ${{ secrets.ANTHROPIC_API_KEY_2 }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY_2: ${{ secrets.OPENAI_API_KEY_2 }}
+        run: uv run python -m backtest.key_check
+      - name: Export resolved questions
+        if: inputs.task == 'dataset'
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          DAYS: ${{ inputs.days }}
+        run: uv run python -m backtest.dataset --days "$DAYS" --out dataset.json
+      - name: Keep the dataset
+        if: inputs.task == 'dataset'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dataset
+          path: dataset.json
+          retention-days: 14
