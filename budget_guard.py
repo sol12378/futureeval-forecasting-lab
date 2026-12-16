@@ -133,7 +133,7 @@ def previous_month(month: str) -> str:
     return f"{year - 1}-12" if mon == 1 else f"{year}-{mon - 1:02d}"
 
 
-MODES = ("tournament", "test_questions", "metaculus_cup")
+MODES = ("tournament", "test_questions", "metaculus_cup", "backtest")
 QUESTION_STATUSES = ("submitted", "failed", "skipped_budget", "dry_run")
 MAX_RECORD_COST_USD = 1_000.0
 MAX_RECORD_BYTES = 1_000_000

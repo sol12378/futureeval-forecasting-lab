@@ -1277,7 +1277,8 @@ def _plan_tournament_run(bot, guard: BudgetGuard, pace, level: str, fresh: list,
     if pace is not None and level == "ok":
         try:
             pace = pace.for_time(now)
-            spent = spend_pacing.spent_on_slot_since(guard.ledger_dir, "anthropic", pace.slot, pace.start, now)
+            spent = sum(spend_pacing.spent_on_slot_since(guard.ledger_dir, "anthropic", slot, pace.start, now)
+                        for slot in pace.slots)
             per_day = spend_pacing.observed_per_day(guard.ledger_dir, now) if pace.per_day is None else None
             decision = spend_pacing.decide(pace, spent, len(fresh), now, costs, per_day)
         except Exception as exc:  # noqa: BLE001 - pacing must never block a submission

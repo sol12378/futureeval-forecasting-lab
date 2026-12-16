@@ -168,5 +168,18 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(sp.max_questions_per_run(1.0, self.costs, 6), 1)
 
 
+class TwoKeyPacingTests(unittest.TestCase):
+    def test_both_keys_share_one_monthly_total(self):
+        cfg = sp.pace_config({"CLAUDE_SPEND_PACE": "slot=1,2;usd=377;monthly=true"})
+        self.assertEqual(cfg.slots, (1, 2))
+        self.assertEqual(cfg.for_time(datetime(2026, 12, 16, tzinfo=timezone.utc)).slots, (1, 2))
+
+    def test_bad_slot_lists_are_rejected(self):
+        for raw in ("slot=1,1;usd=5;monthly=true", "slot=1,3;usd=5;monthly=true",
+                    "slot=1,2;usd=5;from=2026-12-01T00:00Z;until=2026-12-02T00:00Z"):
+            with self.assertRaises(ValueError):
+                sp.pace_config({"CLAUDE_SPEND_PACE": raw})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@
 Configured with one repository variable (no secrets, no balances read from the provider):
 
     CLAUDE_SPEND_PACE = "slot=1;usd=200;monthly=true"            # every month, by month end
+    CLAUDE_SPEND_PACE = "slot=1,2;usd=377;monthly=true"          # both keys, usd = their total
     CLAUDE_SPEND_PACE = "slot=2;usd=168;from=2026-11-30T02:30Z;until=2026-12-04T15:00Z"  # one-off
 
 - ``usd``   credit on key ``slot`` (per month, or left at time ``from``)
@@ -55,6 +56,11 @@ class PaceConfig:
     deadline: datetime
     per_day: float | None = DEFAULT_PER_DAY  # None: measure from the ledger
     monthly: bool = False
+    also_slots: tuple[int, ...] = ()  # monthly only: more keys sharing the same total
+
+    @property
+    def slots(self) -> tuple[int, ...]:
+        return (self.slot, *self.also_slots)
 
     def for_time(self, now: datetime) -> "PaceConfig":
         """A monthly config resolved to the window of the month containing ``now``."""
@@ -62,7 +68,8 @@ class PaceConfig:
             return self
         start = now.astimezone(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         next_month = (start + timedelta(days=32)).replace(day=1)
-        return PaceConfig(self.slot, self.balance_usd, start, next_month - MONTH_END_MARGIN, self.per_day, True)
+        return PaceConfig(self.slot, self.balance_usd, start, next_month - MONTH_END_MARGIN, self.per_day, True,
+                          self.also_slots)
 
 
 @dataclass(frozen=True)
@@ -91,7 +98,7 @@ class PaceDecision:
         if not self.active:
             return f"Claude pacing inactive; extra Claude research passes per question: {self.passes}"
         return (
-            f"Claude pacing (key {cfg.slot}): ${self.remaining:.2f} left, {self.hours_left:.1f} h to expiry, "
+            f"Claude pacing (key {'+'.join(map(str, cfg.slots))}): ${self.remaining:.2f} left, {self.hours_left:.1f} h to expiry, "
             f"~{self.expected_questions:.1f} question(s) expected -> target ${self.target_per_question:.2f}/question; "
             f"extra Claude passes {self.passes} (est. ${costs.claude(self.passes):.2f}/question)"
         )
@@ -127,7 +134,7 @@ def pace_config(env: Mapping[str, str] | None = None) -> PaceConfig | None:
     if unknown or missing:
         raise ValueError(f"{PACE_ENV}: unknown {sorted(unknown)} / missing {sorted(missing)}")
     try:
-        slot = int(fields["slot"])
+        slots = tuple(int(part) for part in fields["slot"].split(","))
         usd = float(fields["usd"])
         per_day = float(fields["per_day"]) if "per_day" in fields else (None if monthly else DEFAULT_PER_DAY)
         if monthly:
@@ -136,15 +143,17 @@ def pace_config(env: Mapping[str, str] | None = None) -> PaceConfig | None:
             start, deadline = parse_time(fields["from"]), parse_time(fields["until"])
     except ValueError as exc:
         raise ValueError(f"{PACE_ENV}: {exc}") from exc
-    if slot not in (1, 2):
-        raise ValueError(f"{PACE_ENV}: slot must be 1 or 2")
+    if not slots or len(set(slots)) != len(slots) or any(slot not in (1, 2) for slot in slots):
+        raise ValueError(f"{PACE_ENV}: slot must be 1, 2 or both (1,2)")
+    if len(slots) > 1 and not monthly:
+        raise ValueError(f"{PACE_ENV}: several slots need monthly=true")
     if not (math.isfinite(usd) and 0 < usd <= 10_000):
         raise ValueError(f"{PACE_ENV}: usd must be within 0..10000")
     if per_day is not None and not (math.isfinite(per_day) and 0 <= per_day <= 500):
         raise ValueError(f"{PACE_ENV}: per_day must be within 0..500")
     if not monthly and deadline <= start:
         raise ValueError(f"{PACE_ENV}: until must be after from")
-    return PaceConfig(slot, usd, start, deadline, per_day, monthly)
+    return PaceConfig(slots[0], usd, start, deadline, per_day, monthly, slots[1:])
 
 
 def fixed_passes(env: Mapping[str, str] | None = None) -> int:
