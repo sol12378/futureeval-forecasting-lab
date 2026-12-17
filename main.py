@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import contextvars
 
+import calc_forecast
 import research_sources as research_sources_mod
 import logging
 import os
@@ -10,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from budget_guard import (
+    calculations_this_month,
     BudgetExceeded,
     BudgetGuard,
     LedgerError,
@@ -1104,6 +1106,51 @@ class GuardedBot(FallTemplateBot2026):
         finally:
             _FORECASTER.reset(token)
 
+    # ------------------------------------------------- calculated distribution (off by default)
+    calc_slots: int = 0  # number questions that may still get a calculation
+    openai_pool = None
+
+    def _start_calculation(self, question: MetaculusQuestion) -> None:
+        """Let the data desk and the calculation run beside the research; used when the forecasts are combined."""
+        if self.calc_slots <= 0 or not isinstance(question, NumericQuestion) or isinstance(question, DateQuestion):
+            return
+        self.calc_slots -= 1
+        if self.budget_guard is not None:
+            self.budget_guard.note_calculation(question_key(question), "started")
+        tasks = self.__dict__.setdefault("_calc_tasks", {})
+        tasks[question_key(question)] = asyncio.create_task(
+            asyncio.wait_for(calc_forecast.for_question(question, self.openai_pool), calc_forecast.TIME_LIMIT_S))
+
+    async def _aggregate_predictions(self, predictions, question):
+        combined = await super()._aggregate_predictions(predictions, question)
+        task = self.__dict__.get("_calc_tasks", {}).get(question_key(question))
+        if task is None:
+            return combined
+        outcome = "failed"
+        try:
+            calc = await task
+            axis = combined.get_cdf()
+            cdf = calc_forecast.to_cdf(calc, [p.value for p in axis], question.open_lower_bound, question.open_upper_bound)
+            outcome = calc.error or ("mixed" if cdf else "not computable")
+            if cdf:
+                shares = calc_forecast.mix([p.percentile for p in axis], cdf)
+                mixed = NumericDistribution.from_question(
+                    [Percentile(value=p.value, percentile=share) for p, share in zip(axis, shares)], question)
+                mixed.get_cdf()  # must be valid for Metaculus before it replaces the ensemble's forecast
+                combined = mixed
+                self.__dict__.setdefault("_calc_notes", {})[question_key(question)] = calc_forecast.describe(calc)
+        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - the ensemble's forecast stands
+            outcome = type(exc).__name__
+        print(f"calculation for {question.page_url}: {outcome}")
+        if self.budget_guard is not None:
+            self.budget_guard.note_calculation(question_key(question), outcome)
+        return combined
+
+    def _create_unified_explanation(self, question, *args, **kwargs):
+        text = super()._create_unified_explanation(question, *args, **kwargs)
+        note = self.__dict__.get("_calc_notes", {}).get(question_key(question))
+        return f"{text}\n\n{note}" if note else text
+
     async def _run_individual_question(self, question: MetaculusQuestion):
         guard = self.budget_guard
         key = question_key(question)
@@ -1113,6 +1160,7 @@ class GuardedBot(FallTemplateBot2026):
             if guard is not None:
                 guard.note_question(key, question.page_url, "skipped_budget", "BudgetExceeded")
             raise
+        self._start_calculation(question)
         try:
             report = await super()._run_individual_question(question)
         except Exception as exc:
@@ -1335,6 +1383,7 @@ def run(run_mode: str) -> int:
         gap_fill = gap_fill_enabled()
         extra_passes = spend_pacing.fixed_passes()
         pace = spend_pacing.pace_config()
+        calc_limit = calc_forecast.monthly_limit()
         if pace is not None:
             excluded = guard.exclude_slot_spend(
                 "anthropic", pace.slot,
@@ -1410,6 +1459,12 @@ def run(run_mode: str) -> int:
     bot.research_sources = tuple(sources)
     bot.gap_fill = gap_fill
     bot.extra_claude_passes = 0 if level == "soft" else extra_passes
+
+    bot.openai_pool = key_pools["openai"]
+    if run_mode == "tournament" and level == "ok":
+        bot.calc_slots = max(calc_limit - calculations_this_month(guard.ledger_dir, guard.month), 0)
+        if calc_limit:
+            print(f"Calculated distributions: {bot.calc_slots} of {calc_limit} left this month")
 
     client = MetaculusClient()
     forecast_reports: list = []

@@ -269,6 +269,12 @@ def load_submitted_keys(ledger_dir: Path, months: Iterable[str]) -> set[str]:
     return keys
 
 
+def calculations_this_month(ledger_dir: Path, month: str) -> int:
+    """Number questions that already had a calculated distribution made this month."""
+    return sum("calculation" in q for record in _iter_records(ledger_dir, month) if record.get("mode") == "tournament"
+               for q in record.get("questions", []))
+
+
 def load_last_key_slots(ledger_dir: Path, month: str) -> dict[str, int]:
     """Key slot per provider the previous run of this month ended on (slot 1 at month start)."""
     records = list(_iter_records(ledger_dir, month))  # sorted by timestamped filename
@@ -308,6 +314,7 @@ class BudgetGuard:
     # the run (main.py forecasts with the other provider only).
     paced: set = field(default_factory=set)
     questions: dict[str, dict] = field(default_factory=dict)
+    calculations: dict[str, str] = field(default_factory=dict)  # question key -> outcome word
     started_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     _seen_call_ids: set = field(default_factory=set)
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -494,6 +501,11 @@ class BudgetGuard:
         with self._lock:
             self.research_failures += 1
 
+    def note_calculation(self, key: str, outcome: str) -> None:
+        """Public ledger: whether a calculated distribution was used, never its numbers."""
+        with self._lock:
+            self.calculations[key] = outcome
+
     def note_question(self, key: str, url: str | None, status: str, error: str | None = None) -> None:
         with self._lock:
             entry = {"key": key, "url": url, "status": status}
@@ -502,6 +514,8 @@ class BudgetGuard:
                 head = (error.split(":", 1)[0].split() or [""])[0]
                 is_identifier = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]{0,79}", head) is not None
                 entry["error"] = head if is_identifier else "Error"
+            if key in self.calculations:
+                entry["calculation"] = self.calculations[key]
             self.questions[key] = entry
 
     def summary_lines(self) -> list[str]:

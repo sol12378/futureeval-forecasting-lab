@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 import numpy as np
 
@@ -19,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 WEIGHT = 0.5  # share of the calculated distribution
 LEVELS = (1, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99)
+TIME_LIMIT_S = 900  # questions are open about three hours and one run may last 50 minutes
 FEW_OUTCOMES = 25  # up to this many possible values: ask for the probability of each one
 
 RULES = """You turn a calculation into a probability distribution. A data analyst has fetched the official figures for the question
@@ -62,7 +66,20 @@ def prompt(question_block: str, report: str, asked: str, values: list[float]) ->
             f"{shape}}}. Leave the distribution empty if computable is false.")
 
 
-def parse(text: str) -> Calculation:
+def _number(text) -> float:
+    return float(str(text).replace(",", "").replace("\u2212", "-").strip())
+
+
+def _outcome(key: str, step: float) -> float:
+    """A named outcome: "7", "21+", "21 or more", and ">20" or "<0", which lie one step beyond the number."""
+    found = re.search(r"-?\d[\d,]*\.?\d*", key.replace("\u2212", "-"))
+    if not found:
+        raise ValueError("unreadable outcome")
+    beyond = step if re.search(r">(?!=)|more than|above|over", key, re.I) else -step if re.search(r"<(?!=)|less than|below|under", key, re.I) else 0
+    return _number(found.group()) + beyond
+
+
+def parse(text: str, step: float = 1.0) -> Calculation:
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
         raise ValueError("no JSON")
@@ -70,15 +87,17 @@ def parse(text: str) -> Calculation:
     calc = Calculation(computable=data.get("computable") is True, basis=str(data.get("basis") or "")[:600])
     if not calc.computable:
         return calc
-    number = lambda v: float(str(v).replace(",", ""))  # noqa: E731
     if data.get("probabilities"):
-        found = {number(k): number(v) for k, v in data["probabilities"].items()}
+        found: dict[float, float] = {}
+        for k, v in data["probabilities"].items():
+            value = _outcome(str(k), step)
+            found[value] = found.get(value, 0.0) + _number(v)
         total = sum(found.values())
-        if any(not np.isfinite(k) or not 0 <= v <= 1 for k, v in found.items()) or not 0.97 <= total <= 1.03:
-            raise ValueError("bad probabilities")
+        if min(found.values()) < 0 or not (0.9 <= total <= 1.1 or 90 <= total <= 110):  # shares or percentages, rounded
+            raise ValueError("probabilities do not sum to 1")
         calc.probabilities = {k: v / total for k, v in sorted(found.items())}
     else:
-        found = {number(k) / 100: number(v) for k, v in (data.get("percentiles") or {}).items()}
+        found = {_number(str(k).rstrip("%")) / 100: _number(v) for k, v in (data.get("percentiles") or {}).items()}
         values = [found[k] for k in sorted(found)]
         if (len(found) < 7 or not all(0 < k < 1 for k in found) or not np.isfinite(values).all()
                 or any(a > b for a, b in zip(values, values[1:])) or values[0] == values[-1]):
@@ -100,7 +119,7 @@ async def calculate(question_block: str, report: str, asked: str, values: list[f
             cost = float(litellm.completion_cost(completion_response=response))
         except Exception:  # noqa: BLE001 - the budget guard books unpriced calls itself
             pass
-        result = parse(data_desk._text([data_desk._plain(item) for item in response.output]))
+        result = parse(data_desk._text([data_desk._plain(item) for item in response.output]), values[1] - values[0] if len(values) > 1 else 1.0)
     except Exception as exc:  # noqa: BLE001
         result = Calculation(error=type(exc).__name__)
         logger.warning("calculation failed: %s", type(exc).__name__)
@@ -123,3 +142,36 @@ def to_cdf(calc: Calculation, x, open_low: bool, open_high: bool) -> list[float]
 
 def mix(base, calculated, weight: float = WEIGHT) -> list[float]:
     return ((1 - weight) * np.asarray(base, dtype=float) + weight * np.asarray(calculated, dtype=float)).tolist()
+
+
+# ------------------------------------------------------------------ live use
+def monthly_limit(env: dict | None = None) -> int:
+    """CALC_FORECASTS_PER_MONTH: how many number questions a month get a calculation. Empty or 0 = off."""
+    raw = str((os.environ if env is None else env).get("CALC_FORECASTS_PER_MONTH", "") or "0").strip()
+    if not raw.isdigit():
+        raise ValueError("CALC_FORECASTS_PER_MONTH must be a whole number")
+    return int(raw)
+
+
+async def for_question(question, pool=None, call=None) -> Calculation:
+    """Desk, then calculation, for one live question."""
+    from agentic import _question_block
+
+    block = _question_block(question)
+    desk = await data_desk.investigate(block, pool=pool, call=call)
+    if not desk.text:
+        return Calculation(error=desk.error or "no report", cost=desk.cost)
+    size = getattr(question, "cdf_size", None) or 201
+    # On the question's own axis; only a discrete question (size below 201) has few outcomes.
+    edges = np.linspace(question.lower_bound, question.upper_bound, size)
+    calc = await calculate(block, desk.text, f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M}", outcome_values(edges, size != 201), pool=pool, call=call)
+    calc.cost += desk.cost
+    return calc
+
+
+def describe(calc: Calculation) -> str:
+    """For the bot's comment. With these numbers the forecast before mixing can be recomputed later."""
+    body = calc.percentiles or calc.probabilities
+    label = "share below: value" if calc.percentiles else "value: probability"
+    return (f"# CALCULATED DISTRIBUTION\nMixed {WEIGHT:.0%} into the final forecast; the forecasters did not see it.\n"
+            f"{calc.basis}\n{label}: {json.dumps({f'{k:g}': v for k, v in body.items()})}")

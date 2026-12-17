@@ -48,6 +48,13 @@ class CalculationTests(unittest.TestCase):
         self.assertAlmostEqual(cdf[1], 0.7, delta=0.01)  # 1% is spread evenly
         self.assertAlmostEqual(1 - cdf[-1], 0.02, places=2)
 
+    def test_open_ended_outcomes_are_read(self):
+        step = 1.0
+        self.assertEqual([cf._outcome(k, step) for k in ("7", "21+", "21 or more", ">20", "<0", "\u22658", "-3", "0.5")], [7, 21, 21, 21, -1, 8, -3, 0.5])
+        result = cf.parse(json.dumps({"computable": True, "probabilities": {"0": 60, "1": "30", "2+": 10}}))
+        self.assertEqual(result.probabilities, {0: 0.6, 1: 0.3, 2: 0.1})
+        self.assertRaises(ValueError, cf.parse, json.dumps({"computable": True, "probabilities": {"other": 1}}))
+
     def test_unusable_answers_give_no_calculation(self):
         for payload in ("no json", {"computable": True, "percentiles": {"5": 3, "50": 2}}, RuntimeError("secret detail"),
                         {"computable": True, "probabilities": {"0": 0.4}}, {"computable": True, "percentiles": {str(p): 4 for p in cf.LEVELS}}):

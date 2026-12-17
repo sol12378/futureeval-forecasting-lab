@@ -29,6 +29,7 @@ jobs:
       GPT_FORECAST_EFFORT: ${{ vars.GPT_FORECAST_EFFORT }}
       RESEARCH_SOURCES: ${{ vars.RESEARCH_SOURCES }}
       RESEARCH_GAP_FILL: ${{ vars.RESEARCH_GAP_FILL }}
+      CALC_FORECASTS_PER_MONTH: ${{ vars.CALC_FORECASTS_PER_MONTH }} # number questions a month that get a calculated distribution mixed in (empty = off)
       CLAUDE_EXTRA_PASSES: ${{ vars.CLAUDE_EXTRA_PASSES }} # 0-8 extra Claude research passes (when not paced)
       CLAUDE_SPEND_PACE: ${{ vars.CLAUDE_SPEND_PACE }} # e.g. 'slot=2;usd=168;from=...Z;until=...Z' (see spend_pacing.py)
       CLAUDE_RESEARCH_MODEL: ${{ vars.CLAUDE_RESEARCH_MODEL }}

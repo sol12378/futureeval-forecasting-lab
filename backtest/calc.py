@@ -58,6 +58,7 @@ def main() -> None:
     parser.add_argument("--parallel", type=int, default=2)
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--skip-first", type=int, default=0)
+    parser.add_argument("--only", default="", help="comma list of post ids")
     parser.add_argument("--out", default="results.json")
     args = parser.parse_args()
 
@@ -71,7 +72,7 @@ def main() -> None:
         texts = json.load(f)
     rows = sorted(number_rows(saved, texts), key=lambda r: r["question_id"])
     print(f"{len(rows)} number questions with a saved report")
-    rows = rows[args.skip_first:]
+    rows = [r for r in rows if not args.only or str(r["post_id"]) in args.only.split(",")][args.skip_first:]
     rows = rows[:args.limit] if args.limit else rows
     guard = BudgetGuard.from_env("backtest")
     pool = KeyPool("openai")
