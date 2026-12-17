@@ -154,19 +154,26 @@ def compare(rows: list[dict]) -> dict:
     """Points per question of each variant against the base arm, on resolved questions."""
     import numpy as np
 
+    import calc_forecast
     from agentic import normalise
 
     def middle(row, forecasts):
         stacked = np.median(np.array(forecasts, dtype=float), axis=0)
         return float(stacked) if row["type"] == "binary" else normalise(stacked.tolist()) if row["type"] == "multiple_choice" else stacked.tolist()
 
-    gains: dict[str, dict[int, float]] = {"with_desk": {}, "mix": {}}
+    gains: dict[str, dict[int, float]] = {"with_desk": {}, "mix": {}, "calc_mix": {}, "calc_alone": {}, "calc_mix_vs_submitted": {}}
     for row in rows:
         if not row.get("with_desk") or not row.get("resolution") or row["resolution"] in ("annulled", "ambiguous"):
             continue
         base, desk = middle(row, row["base"]), middle(row, row["with_desk"])
         gains["with_desk"][row["post_id"]] = scoring.delta(row, desk, base)
         gains["mix"][row["post_id"]] = scoring.delta(row, middle(row, row["base"] + row["with_desk"]), base)
+        if "calc" in row:  # no calculation = forecast unchanged = 0 points
+            calculated = row["calc"].get("cdf")
+            for name, old, weight in (("calc_mix", base, calc_forecast.WEIGHT), ("calc_alone", base, 1.0),
+                                      ("calc_mix_vs_submitted", row.get("submitted"), calc_forecast.WEIGHT)):
+                if old:
+                    gains[name][row["post_id"]] = scoring.delta(row, calc_forecast.mix(old, calculated, weight), old) if calculated else 0.0
     return gains
 
 
