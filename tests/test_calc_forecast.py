@@ -45,7 +45,7 @@ class CalculationTests(unittest.TestCase):
         result = ask({"computable": True, "basis": "b", "probabilities": {"0": 0.7, "1": 0.2, "2": 0.08, "12": 0.02}}, values)
         cdf = cf.to_cdf(result, x, False, True)
         self.assertEqual(cdf[0], 0)
-        self.assertAlmostEqual(cdf[1], 0.7, places=2)
+        self.assertAlmostEqual(cdf[1], 0.7, delta=0.01)  # 1% is spread evenly
         self.assertAlmostEqual(1 - cdf[-1], 0.02, places=2)
 
     def test_unusable_answers_give_no_calculation(self):
