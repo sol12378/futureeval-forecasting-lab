@@ -33,6 +33,7 @@ from forecast_config import (
     unpriced_models,
 )
 from api_keys import KeyPool, configured_key_order
+import seasons
 import spend_pacing
 
 import dotenv
@@ -1195,8 +1196,9 @@ def audit(hours: int) -> int:
     check_environment(strict=True)
     client = MetaculusClient()
     now = datetime.now(timezone.utc)
-    lines, missed = [], []
-    for label, tournament_id in (("FutureEval", client.CURRENT_AI_COMPETITION_ID), ("MiniBench", client.CURRENT_MINIBENCH_ID)):
+    season_ids, season_note, no_season = seasons.running(client)
+    lines, missed = [season_note], []
+    for label, tournament_id in (*(("FutureEval", i) for i in season_ids), ("MiniBench", client.CURRENT_MINIBENCH_ID)):
         # Questions that opened before the bot went live are not "missed" (AUDIT_NOT_BEFORE, ISO UTC).
         since = now - timedelta(hours=hours)
         not_before = os.getenv("AUDIT_NOT_BEFORE", "").strip()
@@ -1217,9 +1219,11 @@ def audit(hours: int) -> int:
         lines.append("MISSED (opened >60 min ago, no forecast): " + ", ".join(missed))
     else:
         lines.append("Coverage OK: no missed questions.")
+    if no_season:
+        lines.append("NO_RUNNING_SEASON: the last FutureEval season closed and no new one was recognised; check seasons.py.")
     print("\n".join(lines))
     _write_step_summary(lines)
-    return EXIT_MISSED if missed else EXIT_OK
+    return EXIT_MISSED if missed or no_season else EXIT_OK
 
 
 SELFCHECK_QUESTIONS = (
@@ -1414,10 +1418,9 @@ def run(run_mode: str) -> int:
     try:
         if run_mode == "tournament":
             submitted = load_submitted_keys(guard.ledger_dir, [guard.month, previous_month(guard.month)])
-            targets = [
-                ("FutureEval", client.CURRENT_AI_COMPETITION_ID),
-                ("MiniBench", client.CURRENT_MINIBENCH_ID),
-            ]
+            season_ids, season_note, _no_season = seasons.running(client)
+            notes.append(season_note)
+            targets = [*(("FutureEval", i) for i in season_ids), ("MiniBench", client.CURRENT_MINIBENCH_ID)]
             expected: dict[str, str] = {}
             fresh_all: list = []
             for label, tournament_id in targets:
