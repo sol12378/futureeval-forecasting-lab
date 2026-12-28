@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "run_id": "52261903278",
+  "run_attempt": "1",
+  "mode": "tournament",
+  "started_at": "2026-12-28T09:02:01.750102+00:00",
+  "finished_at": "2026-12-28T09:04:12.530640+00:00",
+  "cost_usd": {
+    "anthropic": 4.455,
+    "openai": 0.976942
+  },
+  "unknown_provider_cost_usd": 0.0,
+  "unpriced_calls": 0,
+  "research_failures": 0,
+  "asknews_calls": 0,
+  "key_slot": {
+    "anthropic": 2,
+    "openai": 2
+  },
+  "cost_by_key_slot": {
+    "anthropic": {
+      "1": 2.39686,
+      "2": 2.05814
+    },
+    "openai": {
+      "2": 0.976942
+    }
+  },
+  "questions": [
+    {
+      "key": "47361:47606",
+      "url": "https://www.metaculus.com/questions/47361",
+      "status": "submitted"
+    },
+    {
+      "key": "47363:47608",
+      "url": "https://www.metaculus.com/questions/47363",
+      "status": "submitted"
+    },
+    {
+      "key": "47362:47607",
+      "url": "https://www.metaculus.com/questions/47362",
+      "status": "submitted"
+    }
+  ],
+  "models": {
+    "forecaster": "anthropic/claude-opus-5-5",
+    "parser": "openai/gpt-6.2-sol"
+  },
+  "keys_switched_from": {
+    "anthropic": [
+      1
+    ],
+    "openai": []
+  },
+  "asknews": true,
+  "predictions_per_report": 8,
+  "forecaster_plan": [
+    "claude",
+    "claude",
+    "claude",
+    "claude",
+    "gpt",
+    "gpt",
+    "gpt",
+    "gpt"
+  ],
+  "research_sources": [
+    "claude_web",
+    "gpt_web",
+    "tavily",
+    "exa",
+    "markets",
+    "data",
+    "resolution_pages"
+  ],
+  "pace": {
+    "passes": 1,
+    "paced": true
+  },
+  "notes": [
+    "FutureEval seasons running: fall-futureeval-2026 (33121)",
+    "FutureEval (33121): open=0, already_forecasted=0, to_forecast=0, ledger_blocked=0",
+    "MiniBench (minibench): open=11, already_forecasted=8, to_forecast=3, ledger_blocked=0",
+    "Claude pacing (key 1+2): $37.85 left, 78.0 h to expiry, ~29.9 question(s) expected -> target $1.27/question; extra Claude passes 1 (est. $1.51/question)",
+    "Post-check OK: all 3 targeted question(s) now show a forecast."
+  ]
+}
