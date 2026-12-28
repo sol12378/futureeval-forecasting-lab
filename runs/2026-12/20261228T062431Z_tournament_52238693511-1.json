@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "run_id": "52238693511",
+  "run_attempt": "1",
+  "mode": "tournament",
+  "started_at": "2026-12-28T06:21:50.222488+00:00",
+  "finished_at": "2026-12-28T06:24:31.766186+00:00",
+  "cost_usd": {
+    "anthropic": 6.406316,
+    "openai": 1.555917
+  },
+  "unknown_provider_cost_usd": 0.0,
+  "unpriced_calls": 0,
+  "research_failures": 0,
+  "asknews_calls": 0,
+  "key_slot": {
+    "anthropic": 1,
+    "openai": 2
+  },
+  "cost_by_key_slot": {
+    "anthropic": {
+      "1": 6.406316
+    },
+    "openai": {
+      "2": 1.555917
+    }
+  },
+  "questions": [
+    {
+      "key": "47354:47599",
+      "url": "https://www.metaculus.com/questions/47354",
+      "status": "submitted"
+    },
+    {
+      "key": "47355:47600",
+      "url": "https://www.metaculus.com/questions/47355",
+      "status": "submitted"
+    },
+    {
+      "key": "47353:47598",
+      "url": "https://www.metaculus.com/questions/47353",
+      "status": "submitted"
+    },
+    {
+      "key": "47356:47601",
+      "url": "https://www.metaculus.com/questions/47356",
+      "status": "submitted"
+    }
+  ],
+  "models": {
+    "forecaster": "anthropic/claude-opus-5-5",
+    "parser": "openai/gpt-6.2-sol"
+  },
+  "keys_switched_from": {
+    "anthropic": [],
+    "openai": []
+  },
+  "asknews": true,
+  "predictions_per_report": 8,
+  "forecaster_plan": [
+    "claude",
+    "claude",
+    "claude",
+    "claude",
+    "gpt",
+    "gpt",
+    "gpt",
+    "gpt"
+  ],
+  "research_sources": [
+    "claude_web",
+    "gpt_web",
+    "tavily",
+    "exa",
+    "markets",
+    "data",
+    "resolution_pages"
+  ],
+  "pace": {
+    "passes": 1,
+    "paced": true
+  },
+  "notes": [
+    "FutureEval seasons running: fall-futureeval-2026 (33121)",
+    "FutureEval (33121): open=0, already_forecasted=0, to_forecast=0, ledger_blocked=0",
+    "MiniBench (minibench): open=10, already_forecasted=6, to_forecast=4, ledger_blocked=0",
+    "Claude pacing (key 1+2): $50.12 left, 80.6 h to expiry, ~30.9 question(s) expected -> target $1.62/question; extra Claude passes 1 (est. $1.51/question)",
+    "Post-check OK: all 4 targeted question(s) now show a forecast."
+  ]
+}
