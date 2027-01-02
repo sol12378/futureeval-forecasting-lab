@@ -50,7 +50,7 @@ class EntryTests(unittest.TestCase):
 
         import main
 
-        now, done = datetime.now(timezone.utc), []
+        now, done, self.teams = datetime.now(timezone.utc), [], {}
 
         def q(post, hours):
             return SimpleNamespace(id_of_post=post, id_of_question=post, page_url=f"https://m/{post}", already_forecasted=False,
@@ -68,6 +68,7 @@ class EntryTests(unittest.TestCase):
             for question in questions:
                 question.already_forecasted = True
                 done.append((question.id_of_post, "market_history" in bot.research_sources, bot.extra_claude_passes))
+                self.teams[question.id_of_post] = (bot.stage, len(bot.team_arms), len(bot.forecaster_plan))
             return []
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {
@@ -78,17 +79,21 @@ class EntryTests(unittest.TestCase):
                 mock.patch.object(main.seasons, "market_pulse", return_value=([9], "pulse")), \
                 mock.patch.object(main.latest_models, "adopt", return_value=({}, {"anthropic": "anthropic/claude-opus-9-9"}, [])), \
                 mock.patch.object(main, "unpriced_models", return_value=[]), \
+                mock.patch.object(main, "_probe_providers", return_value=False), \
+                mock.patch.object(main.seasons, "windows", return_value=[]), \
                 mock.patch.object(main.GuardedBot, "forecast_questions", forecast):
             code = main.run("tournament")
         return code, done
 
-    def test_live_run_enters_market_pulse_only_near_the_deadline(self):
+    def test_live_run_gives_market_pulse_a_cheap_first_and_a_full_last_forecast(self):
         code, done = self.run_live()
         self.assertEqual(code, 0)
-        self.assertEqual(done, [(1, False, 2), (2, False, 2), (3, True, 0)])
+        self.assertEqual(done, [(1, False, 2), (2, False, 2), (3, True, 0), (4, True, 0)])
+        self.assertEqual(self.teams[3], ("final", 7, 8))  # three questions, a whole budget: the largest team
+        self.assertEqual(self.teams[4], ("initial", 0, 2))
 
     def test_each_tournament_has_its_switch(self):
-        self.assertEqual([d[0] for d in self.run_live(MINIBENCH_ENABLED="false")[1]], [1, 3])
+        self.assertEqual([d[0] for d in self.run_live(MINIBENCH_ENABLED="false")[1]], [1, 3, 4])
         self.assertEqual([d[0] for d in self.run_live(MARKET_PULSE_ENABLED="false")[1]], [1, 2])
 
 

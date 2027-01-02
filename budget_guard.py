@@ -269,6 +269,12 @@ def load_submitted_keys(ledger_dir: Path, months: Iterable[str]) -> set[str]:
     return keys
 
 
+def load_final_keys(ledger_dir: Path, months: Iterable[str]) -> set[str]:
+    """Questions whose last planned forecast was submitted (an "initial" Market Pulse forecast is not the last one)."""
+    return {str(q["key"]) for month in months for record in _iter_records(ledger_dir, month) if record.get("mode") == "tournament"
+            for q in record.get("questions", []) if q.get("status") == "submitted" and q.get("stage") != "initial"}
+
+
 def calculations_this_month(ledger_dir: Path, month: str) -> int:
     """Number questions that already had a calculated distribution made this month."""
     return sum("calculation" in q for record in _iter_records(ledger_dir, month) if record.get("mode") == "tournament"
@@ -313,6 +319,7 @@ class BudgetGuard:
     # ensemble cut, the hard stop is at 100% of the key budget, and running out does not stop
     # the run (main.py forecasts with the other provider only).
     paced: set = field(default_factory=set)
+    paced_ratio: float = 1.0  # hard stop for paced providers
     questions: dict[str, dict] = field(default_factory=dict)
     calculations: dict[str, str] = field(default_factory=dict)  # question key -> outcome word
     started_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -444,9 +451,18 @@ class BudgetGuard:
         return spent / capacity
 
     def hard_ratio_for(self, provider: str) -> float:
-        return 1.0 if provider in self.paced else self.hard_ratio
+        return self.paced_ratio if provider in self.paced else self.hard_ratio
+
+    def money_left(self, provider: str) -> float:
+        """Dollars that may still be spent this month on the keys in use."""
+        if self.provider_exhausted(provider):
+            return 0.0
+        return sum(max(self.key_budget(provider, s) * self.hard_ratio_for(provider) - self.slot_spend(provider, s), 0.0)
+                   for s in self.key_slots[provider])
 
     def provider_exhausted(self, provider: str) -> bool:
+        if getattr(self.key_pools.get(provider), "empty", False):
+            return True  # the provider itself said that the last key is out of credit
         slots = self.key_slots[provider]
         limit = self.hard_ratio_for(provider)
         return all(self.slot_ratio(provider, s) >= limit for s in slots) or not math.isfinite(
@@ -454,7 +470,7 @@ class BudgetGuard:
         )
 
     def level(self) -> str:
-        if any(self.provider_exhausted(p) for p in PROVIDERS if p not in self.paced):
+        if any(self.provider_exhausted(p) for p in PROVIDERS if p not in self.paced) or all(map(self.provider_exhausted, PROVIDERS)):
             return "hard"
         if max([self.ratio(p) for p in PROVIDERS if p not in self.paced] or [0.0]) >= self.soft_ratio:
             return "soft"
@@ -475,6 +491,8 @@ class BudgetGuard:
 
     def assert_can_spend(self, what: str = "LLM work") -> None:
         """Call before starting research/prediction work for a question."""
+        if all(map(self.provider_exhausted, PROVIDERS)):
+            raise BudgetExceeded(f"Both providers' monthly budgets are used up; refusing {what}")
         for provider in PROVIDERS:
             if provider in self.paced and self.provider_exhausted(provider):
                 continue  # paced budget used up: the run already forecasts without this provider
@@ -506,9 +524,10 @@ class BudgetGuard:
         with self._lock:
             self.calculations[key] = outcome
 
-    def note_question(self, key: str, url: str | None, status: str, error: str | None = None) -> None:
+    def note_question(self, key: str, url: str | None, status: str, error: str | None = None, **public) -> None:
+        """`public` holds facts that may be published while the question is open: stage and method names, never numbers."""
         with self._lock:
-            entry = {"key": key, "url": url, "status": status}
+            entry = {"key": key, "url": url, "status": status, **{k: v for k, v in public.items() if v}}
             if error:
                 # Public ledger: keep only a short identifier such as an exception class name.
                 head = (error.split(":", 1)[0].split() or [""])[0]

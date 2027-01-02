@@ -12,6 +12,8 @@ import hashlib
 import json
 import re
 
+import method_record
+
 SPLIT_SEED = "futureeval-v2-2026-12-16"
 # Questions whose outcome and other bots' reasoning were already studied by hand: train only.
 SEEN = {46837, 46895, 46890, 46896}
@@ -104,7 +106,7 @@ def build(days: int) -> list[dict]:
         comments = [c for c in comments if "RESEARCH" in c.text]
         if not comments:
             continue
-        comment = min(comments, key=lambda c: c.created_at)
+        comment, latest = min(comments, key=lambda c: c.created_at), max(comments, key=lambda c: c.created_at)
         mine = q.get("my_forecasts") or {}
         history = mine.get("history") or [mine.get("latest") or {}]
         rows.append({
@@ -118,6 +120,7 @@ def build(days: int) -> list[dict]:
             "scheduled_resolve_time": q.get("scheduled_resolve_time"),
             "spot_scoring_time": str(o.spot_scoring_time), "asof": str(comment.created_at),
             "resolution": q.get("resolution"), "forecast_values": history[0].get("forecast_values"),
+            "standing_values": history[-1].get("forecast_values"), "record": method_record.parse(latest.text),
             "n_forecast_versions": len(history), "scores": o.scores.model_dump(mode="json"),
             "post": clean_post(post),
             "research": split_sections(comment.text).get("research", ""), "comment": comment.text,

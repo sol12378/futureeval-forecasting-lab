@@ -107,6 +107,7 @@ class KeyPool:
         self._index = available.index(start_slot) if start_slot in available else 0
         self._lock = threading.Lock()
         self.switched_from: list[int] = []
+        self.empty = False  # True once the last key is out of credit
 
     @property
     def size(self) -> int:
@@ -132,6 +133,7 @@ class KeyPool:
             if slot != self.slot:
                 return True  # another concurrent call already switched
             if self._index + 1 >= len(self._entries):
+                self.empty = True
                 return False
             self.switched_from.append(slot)
             self._index += 1

@@ -24,6 +24,35 @@ def location(value: float, scaling: dict) -> float:
     return (math.log((value - low) * (ratio - 1) + (high - low)) - math.log(high - low)) / math.log(ratio)
 
 
+def resolved_location(row: dict) -> float:
+    """Where the resolution lies on the question's axis: 0 = lower end, 1 = upper end; outside = below 0 or above 1."""
+    resolution = row["resolution"]
+    if resolution in ("below_lower_bound", "above_upper_bound"):
+        return -1.0 if resolution == "below_lower_bound" else 2.0
+    if row["type"] == "date":
+        value = datetime.fromisoformat(resolution.replace("Z", "+00:00"))
+        value = (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
+    else:
+        value = float(resolution)
+    return location(value, row["scaling"])
+
+
+def bucket_edges(row: dict, cdf: list[float]) -> tuple[float, float]:
+    """Cumulative probability below and up to the end of the bucket that happened."""
+    loc, n = resolved_location(row), len(cdf) - 1
+    if loc < 0:
+        return 0.0, cdf[0]
+    if loc > 1:
+        return cdf[-1], 1.0
+    bucket = max(math.ceil(loc * n - 1e-9), 1)  # bucket i covers (x[i-1], x[i]]; the minimum belongs to bucket 1
+    return cdf[bucket - 1], cdf[bucket]
+
+
+def cumulative(row: dict, cdf: list[float]) -> float:
+    """Probability the forecast gave to outcomes up to the middle of the bucket that happened."""
+    return sum(bucket_edges(row, cdf)) / 2
+
+
 def outcome_probability(row: dict, forecast) -> float:
     """Probability the forecast gave to the resolution."""
     resolution = row["resolution"]
@@ -32,24 +61,8 @@ def outcome_probability(row: dict, forecast) -> float:
         return p if resolution == "yes" else 1 - p
     if row["type"] == "multiple_choice":
         return forecast[row["options"].index(resolution)]
-    cdf = forecast
-    if resolution == "below_lower_bound":
-        return cdf[0]
-    if resolution == "above_upper_bound":
-        return 1 - cdf[-1]
-    if row["type"] == "date":
-        value = datetime.fromisoformat(resolution.replace("Z", "+00:00"))
-        value = (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
-    else:
-        value = float(resolution)
-    loc = location(value, row["scaling"])
-    if loc < 0:
-        return cdf[0]
-    if loc > 1:
-        return 1 - cdf[-1]
-    n = len(cdf) - 1
-    bucket = max(math.ceil(loc * n - 1e-9), 1)  # bucket i covers (x[i-1], x[i]]; the minimum belongs to bucket 1
-    return cdf[bucket] - cdf[bucket - 1]
+    below, upto = bucket_edges(row, forecast)
+    return upto - below
 
 
 def baseline_score(row: dict, forecast) -> float:

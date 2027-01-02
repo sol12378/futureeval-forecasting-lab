@@ -16,6 +16,8 @@ from budget_guard import (
     BudgetGuard,
     LedgerError,
     current_month,
+    PROVIDER_LABEL,
+    load_final_keys,
     load_last_key_slots,
     load_submitted_keys,
     previous_month,
@@ -36,8 +38,11 @@ from forecast_config import (
 )
 from api_keys import KeyPool, configured_key_order
 import latest_models
+import live_agents
 import market_history
 import seasons
+import team_budget
+from agent_team import TeamMixin, submit_method, to_native
 import spend_pacing
 
 import dotenv
@@ -798,7 +803,7 @@ def _expand_percentile_block(prompt: str, block: str, fmt: str) -> str | None:
     return prompt.replace(block, "\n".join(lines)) + note
 
 
-class GuardedBot(FallTemplateBot2026):
+class GuardedBot(TeamMixin, FallTemplateBot2026):
     """Template bot + per-provider budget guard + per-question ledger entries.
 
     The forecasting logic is inherited unchanged from FallTemplateBot2026 so that
@@ -872,12 +877,17 @@ class GuardedBot(FallTemplateBot2026):
 
     def _claude_available(self) -> bool:
         """False once a paced Claude budget is used up: forecast with GPT only, never stop."""
-        guard = self.budget_guard
-        return guard is None or "anthropic" not in guard.paced or not guard.provider_exhausted("anthropic")
+        return self._provider_ok("anthropic")
+
+    def _gpt_available(self) -> bool:
+        """The same for GPT: Claude then also reads the forecasts into numbers (claude_parser)."""
+        return self._provider_ok("openai")
 
     def _first_round(self) -> list[str]:
         if not self._claude_available():
             return [src for src in self.research_sources if src != "claude_web"]
+        if not self._gpt_available():
+            return [src for src in self.research_sources if src != "gpt_web"]
         extra = [f"claude_pass:{name}" for name, _title, _focus in CLAUDE_PASSES[1:self.extra_claude_passes]]
         return list(self.research_sources) + extra
 
@@ -1042,7 +1052,7 @@ class GuardedBot(FallTemplateBot2026):
                 sections.append(f"## {titles[source]}\n{result.strip()}")
         # Second round: settle the facts the first round left missing, stale or contradictory.
         follow_ups = []
-        if sections and self.gap_fill:
+        if sections and self.gap_fill and self._gpt_available():
             follow_ups.append(("gap-fill", "Follow-up research on gaps and conflicts (GPT)", self._gap_fill))
         if sections and self.extra_claude_passes >= 1 and self._claude_available():
             follow_ups.append(("fact-check", titles["claude_pass:fact_check"], self._claude_fact_check))
@@ -1061,7 +1071,7 @@ class GuardedBot(FallTemplateBot2026):
                 print(f"{name} research for {question.page_url}: {len(outcome or '')} chars")
                 if outcome and outcome.strip():
                     sections.append(f"## {title}\n{outcome.strip()}")
-        return "\n\n".join(sections)
+        return self._share_research(question, "\n\n".join(sections))
 
     # ------------------------------------------------------------- loss guards
     def _get_conditional_disclaimer_if_necessary(self, question: MetaculusQuestion) -> str:
@@ -1097,6 +1107,8 @@ class GuardedBot(FallTemplateBot2026):
         # Inside a GPT ensemble slot, the template's "default" forecaster resolves to the GPT model.
         if purpose == "default" and _FORECASTER.get() == "gpt":
             purpose = "gpt_forecaster"
+        if purpose in ("parser", "summarizer") and not self._gpt_available() and "claude_parser" in self._llms:
+            purpose = "claude_parser"
         return super().get_llm(purpose, guarantee_type)
 
     async def _make_prediction(self, question: MetaculusQuestion, research: str):
@@ -1107,9 +1119,13 @@ class GuardedBot(FallTemplateBot2026):
         forecaster = self.forecaster_plan[index % len(self.forecaster_plan)]
         if forecaster == "claude" and not self._claude_available():
             forecaster = "gpt"
+        elif forecaster == "gpt" and not self._gpt_available():
+            forecaster = "claude"
         token = _FORECASTER.set(forecaster)  # task-local: concurrent predictions don't interfere
         try:
-            return await super()._make_prediction(question, research)
+            made = await super()._make_prediction(question, research)
+            self._note_forecast(question, forecaster, made)
+            return made
         finally:
             _FORECASTER.reset(token)
 
@@ -1128,7 +1144,16 @@ class GuardedBot(FallTemplateBot2026):
         tasks[question_key(question)] = asyncio.create_task(
             asyncio.wait_for(calc_forecast.for_question(question, self.openai_pool), calc_forecast.TIME_LIMIT_S))
 
+    def _note_forecast(self, question, forecaster: str, made) -> None:
+        try:
+            self._team_state(question)["made"].append((forecaster, to_native(question, made.prediction_value)))
+        except Exception as exc:  # noqa: BLE001 - only the record misses it
+            logger.warning("could not record a forecast for %s (%s)", question.page_url, type(exc).__name__)
+
     async def _aggregate_predictions(self, predictions, question):
+        return await self._combine_methods(question, await self._classic_forecast(predictions, question), len(predictions))
+
+    async def _classic_forecast(self, predictions, question):
         combined = await super()._aggregate_predictions(predictions, question)
         task = self.__dict__.get("_calc_tasks", {}).get(question_key(question))
         if task is None:
@@ -1156,7 +1181,7 @@ class GuardedBot(FallTemplateBot2026):
     def _create_unified_explanation(self, question, *args, **kwargs):
         text = super()._create_unified_explanation(question, *args, **kwargs)
         note = self.__dict__.get("_calc_notes", {}).get(question_key(question))
-        return f"{text}\n\n{note}" if note else text
+        return "\n\n".join(part for part in (text, note, self._team_state(question)["note"]) if part)
 
     async def _run_individual_question(self, question: MetaculusQuestion):
         guard = self.budget_guard
@@ -1174,11 +1199,11 @@ class GuardedBot(FallTemplateBot2026):
             # The ledger branch is public: record only the exception type, never its message
             # (provider error text could echo request details). Full errors stay in the run log.
             if guard is not None:
-                guard.note_question(key, question.page_url, "failed", type(exc).__name__)
+                guard.note_question(key, question.page_url, "failed", type(exc).__name__, stage=self.stage)
             raise
         if guard is not None:
             status = "submitted" if self.publish_reports_to_metaculus else "dry_run"
-            guard.note_question(key, question.page_url, status)
+            guard.note_question(key, question.page_url, status, stage=self.stage, **(self._team_state(question)["result"] or {}))
         return report
 
 
@@ -1396,8 +1421,41 @@ def _close_order(question) -> float:
 
 
 def _enabled(name: str, default: bool = True) -> bool:
+    """true / false, or a UTC date window such as 2027-01-11..2027-01-22 (both days included)."""
     raw = os.getenv(name, "").strip().lower()
+    if ".." in raw:
+        first, last = raw.split("..", 1)
+        return first <= datetime.now(timezone.utc).strftime("%Y-%m-%d") <= last
     return default if not raw else raw == "true"
+
+
+def _probe_providers(bot, key_pools: dict, guard: BudgetGuard, notes: list[str]) -> bool:
+    """One-word call per provider, so that an account without credit is known before the questions, not during them."""
+    async def both():
+        return await asyncio.gather(*(bot._llms[role].invoke("Reply with the single word OK.") for role in ("claude_parser", "parser")),
+                                    return_exceptions=True)
+
+    asyncio.run(both())
+    empty = [PROVIDER_LABEL[p] for p in key_pools if key_pools[p].empty and guard.ratio(p) < guard.hard_ratio_for(p)]
+    if empty:
+        notes.append(f"PROVIDER_OUT_OF_CREDIT: {', '.join(empty)} refused a call although the monthly budget is not used up; "
+                     "forecasting with the other provider")
+    return bool(empty)
+
+
+def _plan_team(bot, guard: BudgetGuard, windows: list, in_hand: int, notes: list[str]) -> float:
+    """Set the number of research agents for this run; returns the estimated cost per question."""
+    now = datetime.now(timezone.utc)
+    costs = team_budget.measured_costs(guard.ledger_dir, now)
+    fixed = team_budget.parse_fixed(os.getenv("AGENT_TEAM", ""))
+    if fixed is not None:
+        plan = team_budget.fixed(*fixed, costs)
+    else:
+        left = {p: guard.money_left(p) for p in ("anthropic", "openai")}
+        plan = team_budget.decide(left, team_budget.expected_questions(windows, in_hand, now), costs)
+    bot.team_arms, bot.team_referee = tuple(live_agents.team(plan.claude, plan.gpt)), plan.referee
+    notes.append(plan.note)
+    return sum(plan.cost.values())
 
 
 def use_latest_models(bot, key_pools: dict, notes: list[str]) -> dict[str, str]:
@@ -1415,18 +1473,50 @@ def use_latest_models(bot, key_pools: dict, notes: list[str]) -> dict[str, str]:
     return used
 
 
-def _forecast_market_pulse(bot, guard: BudgetGuard, level: str, fresh: list, notes: list[str]) -> tuple[list, list]:
-    """Market Pulse questions close to their deadline: same ensemble, price history added, no extra web passes."""
-    passes, sources = bot.extra_claude_passes, bot.research_sources
-    bot.extra_claude_passes, bot.research_sources = 0, ("market_history", *sources)
+PULSE_FIRST_SOURCES = ("market_history", "gpt_web", "data")
+PULSE_FIRST_PLAN = ("claude", "gpt")
+
+
+def pulse_stage(question, submitted: set[str], final: set[str], now: datetime) -> str | None:
+    """What a Market Pulse question needs now: a cheap "initial" forecast, the "final" one, or nothing.
+
+    Only the forecast standing when the question closes is scored, and updating is allowed there. The initial
+    forecast is insurance against missing the last hours; the final one uses the whole budget and the newest prices.
+    """
+    key = question_key(question)
+    if key in final:
+        return None
+    if seasons.due(question, now):
+        latest, closes = _latest_my_forecast_time(question), getattr(question, "close_time", None)
+        if latest is not None and closes is not None:
+            latest, closes = (t if t.tzinfo else t.replace(tzinfo=timezone.utc) for t in (latest, closes))
+            if latest >= closes - timedelta(hours=seasons.MARKET_PULSE_HOURS):
+                return None  # Metaculus already holds the final one, whatever the ledger says
+        return "final"
+    return None if question.already_forecasted or key in submitted else "initial"
+
+
+def _forecast_market_pulse(bot, guard: BudgetGuard, level: str, stage: str, questions: list, notes: list[str], cost: float) -> tuple[list, list]:
+    """Price history is added to the research; the initial forecast uses few sources, two forecasters and no agents."""
+    names = ("extra_claude_passes", "research_sources", "forecaster_plan", "predictions_per_research_report", "team_arms",
+             "gap_fill", "skip_previously_forecasted_questions", "stage")
+    saved = {name: getattr(bot, name) for name in names}
+    bot.extra_claude_passes, bot.research_sources, bot.stage = 0, ("market_history", *bot.research_sources), stage
+    bot.skip_previously_forecasted_questions = False  # the final forecast replaces the initial one
+    if stage == "initial":
+        bot.research_sources = tuple(s for s in PULSE_FIRST_SOURCES if s == "market_history" or s in saved["research_sources"])
+        bot.forecaster_plan, bot.predictions_per_research_report = PULSE_FIRST_PLAN, len(PULSE_FIRST_PLAN)
+        bot.team_arms, bot.gap_fill, cost = (), False, 0.5
     try:
-        selected = _plan_tournament_run(bot, guard, None, level, fresh, notes)
+        selected = _plan_tournament_run(bot, guard, None, level, questions, notes, cost)
         return selected, asyncio.run(bot.forecast_questions(selected, return_exceptions=True))
     finally:
-        bot.extra_claude_passes, bot.research_sources = passes, sources
+        for name, value in saved.items():
+            setattr(bot, name, value)
 
 
-def _plan_tournament_run(bot, guard: BudgetGuard, pace, level: str, fresh: list, notes: list[str]) -> list:
+def _plan_tournament_run(bot, guard: BudgetGuard, pace, level: str, fresh: list, notes: list[str],
+                         cost_per_question: float = 0.0) -> list:
     """Pick the extra Claude passes (spend pacing) and how many questions fit under the run cap."""
     now = datetime.now(timezone.utc)
     try:
@@ -1449,6 +1539,8 @@ def _plan_tournament_run(bot, guard: BudgetGuard, pace, level: str, fresh: list,
     elif bot.extra_claude_passes:
         notes.append(f"Extra Claude research passes per question: {bot.extra_claude_passes}")
     limit = spend_pacing.max_questions_per_run(guard.run_cost_cap, costs, bot.extra_claude_passes)
+    if cost_per_question > 0:
+        limit = max(1, min(limit, int(spend_pacing.RUN_CAP_SHARE * max(guard.run_cost_cap - guard.run_total(), 0) / cost_per_question)))
     ordered = sorted(fresh, key=_close_order)  # FutureEval questions close within ~3 h: first
     selected, deferred = ordered[:limit], ordered[limit:]
     if deferred:
@@ -1484,6 +1576,8 @@ def run(run_mode: str) -> int:
         extra_passes = spend_pacing.fixed_passes()
         pace = spend_pacing.pace_config()
         calc_limit = calc_forecast.monthly_limit()
+        submit_as = submit_method()
+        team_budget.parse_fixed(os.getenv("AGENT_TEAM", ""))
         if pace is not None:
             excluded = guard.exclude_slot_spend(
                 "anthropic", pace.slot,
@@ -1506,8 +1600,10 @@ def run(run_mode: str) -> int:
         return EXIT_CONFIG
     # Budgets are per key: attaching the pools lets the guard count keys and rotate keys early.
     guard.attach_key_pools(key_pools)
-    if paced_claude:
-        guard.paced.add("anthropic")  # use the whole monthly Claude budget; GPT-only once it is used
+    # One provider running out never stops the bot: the other one forecasts alone. Both stop at the hard ratio.
+    guard.paced |= {"anthropic", "openai"}
+    guard.paced_ratio = guard.hard_ratio
+    if paced_claude:  # use the whole monthly Claude budget; GPT-only once it is used
         if guard.provider_exhausted("anthropic"):
             print("CLAUDE_BUDGET_USED: this month's Claude budget is used up; forecasting with GPT only.")
 
@@ -1560,6 +1656,8 @@ def run(run_mode: str) -> int:
     bot.gap_fill = gap_fill
     bot.extra_claude_passes = 0 if level == "soft" else extra_passes
 
+    bot.key_pools, bot.submit_as = key_pools, submit_as
+    bot.team_models = {"anthropic": claude_model, "openai": setting(os.environ, "GPT_FORECAST_MODEL")}
     bot.openai_pool = key_pools["openai"]
     if run_mode == "tournament" and level == "ok":
         bot.calc_slots = max(calc_limit - calculations_this_month(guard.ledger_dir, guard.month), 0)
@@ -1573,7 +1671,8 @@ def run(run_mode: str) -> int:
     used_models: dict[str, str] = {}
     try:
         if run_mode == "tournament":
-            submitted = load_submitted_keys(guard.ledger_dir, [guard.month, previous_month(guard.month)])
+            recent = [guard.month, previous_month(guard.month)]
+            submitted, final = load_submitted_keys(guard.ledger_dir, recent), load_final_keys(guard.ledger_dir, recent)
             season_ids, season_note, _no_season = seasons.running(client)
             notes.append(season_note)
             targets = [("FutureEval", i) for i in season_ids]
@@ -1584,8 +1683,10 @@ def run(run_mode: str) -> int:
                 notes.append(pulse_note)
                 targets += [("Market Pulse", i) for i in pulse_ids]
             expected: dict[str, str] = {}
+            replaced: set[str] = set()  # Market Pulse: a forecast made before this run does not count as done
             fresh_all: list = []
-            fresh_pulse: list = []
+            fresh_pulse: dict[str, list] = {"initial": [], "final": []}
+            run_started = datetime.now(timezone.utc)
             for label, tournament_id in targets:
                 questions = client.get_all_open_questions_from_tournament(tournament_id)
                 done = [q for q in questions if q.already_forecasted]
@@ -1600,28 +1701,40 @@ def run(run_mode: str) -> int:
                     notes.append("LEDGER_MISMATCH: " + ", ".join(str(q.page_url) for q in blocked))
                     exit_code = max(exit_code, EXIT_LEDGER_MISMATCH)
                 if label == "Market Pulse":
-                    due = [q for q in fresh if seasons.due(q, datetime.now(timezone.utc))]
-                    if fresh:
-                        notes.append(f"Market Pulse: {len(due)} due now, {len(fresh) - len(due)} waiting for the last hours before they close")
-                    fresh_pulse += due
+                    for q in questions:
+                        stage = pulse_stage(q, submitted, final, run_started)
+                        if stage:
+                            fresh_pulse[stage].append(q)
+                    notes.append(f"Market Pulse: initial forecasts {len(fresh_pulse['initial'])}, final forecasts {len(fresh_pulse['final'])}")
                 else:
                     fresh_all += fresh
-            if fresh_all or fresh_pulse:
+            cost = 0.0
+            if fresh_all or any(fresh_pulse.values()):
                 used_models = use_latest_models(bot, key_pools, notes)
+                bot.team_models = {**bot.team_models, **used_models}
+                if _probe_providers(bot, key_pools, guard, notes):
+                    exit_code = max(exit_code, EXIT_BUDGET)
+                entered = [name for name, switch in (("MiniBench", "MINIBENCH_ENABLED"), ("Market Pulse", "MARKET_PULSE_ENABLED")) if _enabled(switch)]
+                windows = seasons.windows(client, entered)
+                cost = _plan_team(bot, guard, windows, len(fresh_all) + len(fresh_pulse["final"]), notes) if level == "ok" else 0.0
             if fresh_all:
-                selected = _plan_tournament_run(bot, guard, pace, level, fresh_all, notes)
+                selected = _plan_tournament_run(bot, guard, pace, level, fresh_all, notes, cost)
                 for q in selected:
                     expected[question_key(q)] = str(q.page_url)
                 forecast_reports += asyncio.run(bot.forecast_questions(selected, return_exceptions=True))
-            if fresh_pulse:
-                selected, reports = _forecast_market_pulse(bot, guard, level, fresh_pulse, notes)
-                expected.update({question_key(q): str(q.page_url) for q in selected})
-                forecast_reports += reports
+            for stage in ("final", "initial"):
+                if fresh_pulse[stage]:
+                    selected, reports = _forecast_market_pulse(bot, guard, level, stage, fresh_pulse[stage], notes, cost)
+                    expected.update({question_key(q): str(q.page_url) for q in selected})
+                    replaced.update(question_key(q) for q in selected)
+                    forecast_reports += reports
             if expected:
                 still_missing = []
                 for _label, tournament_id in targets:
                     for q in client.get_all_open_questions_from_tournament(tournament_id):
-                        if question_key(q) in expected and not q.already_forecasted:
+                        latest = _latest_my_forecast_time(q) if question_key(q) in replaced else None
+                        old = latest is not None and latest < run_started
+                        if question_key(q) in expected and (not q.already_forecasted or old):
                             still_missing.append(str(q.page_url))
                 if still_missing:
                     notes.append("MISSED_SUBMISSIONS (still open, no forecast): " + ", ".join(still_missing))
@@ -1635,6 +1748,9 @@ def run(run_mode: str) -> int:
             bot.skip_previously_forecasted_questions = False
             questions = client.get_all_open_questions_from_tournament("bot-testing-area")
             notes.append(f"Bot Testing Area: open={len(questions)}")
+            only = {int(x) for x in os.getenv("TEST_POSTS", "").replace(" ", "").split(",") if x}
+            questions = [q for q in questions if not only or q.id_of_post in only][:int(os.getenv("TEST_LIMIT", "").strip() or 1000)]
+            _plan_team(bot, guard, [], len(questions), notes)
             run_started = datetime.now(timezone.utc)
             forecast_reports = asyncio.run(bot.forecast_questions(questions, return_exceptions=True))
             submitted = {k for k, v in guard.questions.items() if v["status"] == "submitted"}
@@ -1661,6 +1777,8 @@ def run(run_mode: str) -> int:
                 "predictions_per_report": prediction_count,
                 "forecaster_plan": plan,
                 "research_sources": sources,
+                "team": {"claude": sum(a.provider == "anthropic" for a in bot.team_arms), "gpt": sum(a.provider == "openai" for a in bot.team_arms),
+                         "submit": submit_as, "costs": {k: [n, round(v, 4)] for k, (n, v) in bot.__dict__.get("team_costs", {}).items()}},
                 "pace": {"passes": bot.extra_claude_passes, "paced": pace is not None},
                 "notes": notes,
             }

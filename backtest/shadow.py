@@ -16,6 +16,7 @@ import re
 import time
 from datetime import datetime, timezone
 
+from agent_team import to_native
 from backtest import scoring
 
 FORECASTS = 4
@@ -76,16 +77,6 @@ def export(tournament: str) -> list[dict]:
         research = split_sections(comments[0].text).get("research", "") if comments else ""
         rows.append(row_from_post(post, research, str(comments[0].created_at) if comments else ""))
     return rows
-
-
-def to_native(question, value):
-    """Prediction of the live bot -> probability, option list or CDF."""
-    if hasattr(value, "predicted_options"):
-        by_name = {o.option_name: o.probability for o in value.predicted_options}
-        return [by_name[o] for o in question.options]
-    if hasattr(value, "get_cdf"):
-        return [p.percentile for p in value.get_cdf()]
-    return float(value)
 
 
 async def run(rows: list[dict], bot, guard, pool, args) -> list[dict]:

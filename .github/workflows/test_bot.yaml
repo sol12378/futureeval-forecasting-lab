@@ -13,6 +13,16 @@ on:
         description: "Extra Claude research passes 0-8 (empty = repository default)"
         default: ""
 
+      team:
+        description: "Research agents per question: CLAUDE,GPT such as 2,1, or off (empty = repository default)"
+        default: ""
+      posts:
+        description: "Only these post ids (comma list, empty = all open test questions)"
+        default: ""
+      limit:
+        description: "At most this many questions (empty = all)"
+        default: ""
+
 permissions:
   contents: read # the forecasting job is read-only; save_ledger below gets write
 
@@ -34,6 +44,10 @@ jobs:
       GPT_FORECAST_EFFORT: ${{ vars.GPT_FORECAST_EFFORT }}
       RESEARCH_SOURCES: ${{ inputs.research || vars.RESEARCH_SOURCES }}
       RESEARCH_GAP_FILL: ${{ vars.RESEARCH_GAP_FILL }}
+      AGENT_TEAM: ${{ inputs.team || vars.AGENT_TEAM }}
+      SUBMIT_METHOD: ${{ vars.SUBMIT_METHOD }}
+      TEST_POSTS: ${{ inputs.posts }}
+      TEST_LIMIT: ${{ inputs.limit }}
       CLAUDE_EXTRA_PASSES: ${{ inputs.claude_passes || vars.CLAUDE_EXTRA_PASSES }}
       CLAUDE_SPEND_PACE: ${{ vars.CLAUDE_SPEND_PACE }} # only for monthly accounting in test mode
       CLAUDE_RESEARCH_MODEL: ${{ vars.CLAUDE_RESEARCH_MODEL }}

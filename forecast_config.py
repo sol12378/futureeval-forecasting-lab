@@ -10,6 +10,8 @@ import os
 # Claude Opus 5.6 ($4 / $20 per MTok). Thinking is always on; effort defaults to medium.
 # A newer Opus or Sol is picked up by latest_models.py before these defaults are edited.
 DEFAULT_CLAUDE_MODEL = "anthropic/claude-opus-5-6"
+# Small Claude that reads the forecasters' text into numbers when GPT is not available.
+CLAUDE_PARSER_MODEL = "anthropic/claude-haiku-5-5"
 # GPT-6.2 Sol ($2 / $10 per MTok): OpenAI's current balanced flagship, used at low
 # reasoning effort to turn Claude's free-text forecast into validated structured output.
 DEFAULT_GPT_MODEL = "openai/gpt-6.2-sol"
@@ -200,6 +202,9 @@ def build_llm_config(env: dict | None = None, key_pools: dict | None = None):
         "gpt_researcher": llm("openai", gpt_research_kwargs),
         "parser": parser,
         "summarizer": summarizer,
+        # Takes over the parser's work when the GPT budget or credit is used up.
+        "claude_parser": llm("anthropic", dict(model=CLAUDE_PARSER_MODEL, temperature=None, timeout=120, allowed_tries=2,
+                                               max_tokens=8000, reasoning_effort="medium")),
         # Without AskNews this source is skipped; the web-search researchers still run.
         "researcher": "asknews/news-summaries" if has_asknews(e) else "no_research",
     }

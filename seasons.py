@@ -72,6 +72,17 @@ def market_pulse(client, now: datetime | None = None) -> tuple[list[int], str]:
     return [s.id for s in live], f"Market Pulse running: {', '.join(f'{s.slug} ({s.id})' for s in live) or 'none'}"
 
 
+def windows(client, labels: list[str]) -> list[tuple[str, datetime | None, datetime | None]]:
+    """(label, start, close) of every competition we enter, for estimating the questions still to come this month."""
+    try:
+        projects = _projects(client)
+    except Exception:  # noqa: BLE001 - assume the current ones run all month
+        return [(label, None, None) for label in sorted(set(labels))]
+    found = [("FutureEval", s.start, s.close) for s in parse(projects)] + [("Market Pulse", s.start, s.close) for s in parse_market_pulse(projects)]
+    allowed = set(labels) | {"FutureEval"}
+    return [w for w in found if w[0] in allowed and w[2] is not None] + ([("MiniBench", None, None)] if "MiniBench" in labels else [])
+
+
 def due(question, now: datetime, hours: float = MARKET_PULSE_HOURS) -> bool:
     """Market Pulse scores only the forecast standing when a question closes, so forecast in the last hours."""
     closes = getattr(question, "close_time", None)

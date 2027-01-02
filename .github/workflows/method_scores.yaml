@@ -1,0 +1,44 @@
+name: Score the methods
+# Compares every method the bot recorded (previous ensemble, research agents, referee, submitted blend) on the same
+# resolved questions. No LLM calls, nothing is posted. Dispatched weekly by the scheduler; can be run by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "How many days back to look for resolved questions"
+        default: "60"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: futureeval-method-scores
+  cancel-in-progress: true
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install locked dependencies
+        run: uv sync --locked --group integrations
+      - name: Score the recorded methods
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          DAYS: ${{ inputs.days || '60' }}
+        run: uv run python -m backtest.live_report --days "$DAYS" --out method_scores.json
+      - name: Keep the scores (resolved questions only)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: method-scores
+          path: method_scores.json
+          retention-days: 90

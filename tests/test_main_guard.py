@@ -42,7 +42,8 @@ class MainGuardTests(unittest.TestCase):
 
         d = Path(self.tmp.name) / "runs" / current_month()
         d.mkdir(parents=True)
-        (d / "x.json").write_text('{"mode": "tournament", "cost_usd": {"anthropic": 0.95, "openai": 0}}')
+        os.environ["GPT_MONTHLY_BUDGET_PER_KEY_USD"] = "1"  # the bot stops only when both providers are used up
+        (d / "x.json").write_text('{"mode": "tournament", "cost_usd": {"anthropic": 0.95, "openai": 0.95}}')
         with patch.object(self.main, "MetaculusClient") as client:
             self.assertEqual(self.main.run("tournament"), self.main.EXIT_BUDGET)
             client.assert_not_called()
