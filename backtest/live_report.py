@@ -17,6 +17,7 @@ from backtest import scoring
 BASELINE = "classic"
 # Fixed on 2027-01-02, before the first question with both methods was forecast.
 MIN_QUESTIONS, MIN_GAIN, MIN_CONFIDENCE = 60, 2.0, 0.80
+RECORDS_FROM = "2027-01-02"  # no question before this day has a record of both methods
 MAIN = ("submitted", "classic", "team", "agents_median", "referee", "classic_claude", "classic_gpt")
 
 
@@ -143,7 +144,7 @@ def main() -> None:
     else:
         from backtest.dataset import build
 
-        rows = build(args.days)
+        rows = build(args.days, RECORDS_FROM)
     text = report(rows)
     print(text)
     keep = [{k: r.get(k) for k in ("post_id", "question_id", "title", "type", "project", "asof", "resolution")} |

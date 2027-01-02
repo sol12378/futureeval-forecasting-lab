@@ -82,7 +82,8 @@ def clean_post(post: dict) -> dict:
     return post
 
 
-def build(days: int) -> list[dict]:
+def build(days: int, details_from: str = "") -> list[dict]:
+    """`details_from` (ISO date): questions scored before it are returned with their score only, without reading them one by one."""
     import requests
     from metaculus_bot_review.client import ReviewClient
     from metaculus_bot_review.outcomes import get_recently_resolved_outcomes
@@ -93,6 +94,10 @@ def build(days: int) -> list[dict]:
     rows = []
     for o in get_recently_resolved_outcomes(days, client):
         if not (o.forecasted and o.scores and o.scores.spot_peer_score is not None and o.resolution):
+            continue
+        if details_from and str(o.spot_scoring_time)[:10] < details_from:
+            rows.append({"post_id": o.post_id, "question_id": o.question_id, "title": o.title, "type": "", "project": o.project_slug,
+                         "resolution": str(o.resolution), "research": "", "scores": o.scores.model_dump(mode="json"), "record": None})
             continue
         client._sleep_between_requests()
         response = requests.get(f"{client.base_url}/posts/{o.post_id}/", timeout=client.timeout, **client._get_auth_headers())
