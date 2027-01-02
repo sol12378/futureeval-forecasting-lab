@@ -7,6 +7,9 @@ on:
       days:
         description: "How many days back to look for resolved questions"
         default: "60"
+      check_post:
+        description: "Only check that the record on this post can be read back (empty = score)"
+        default: ""
 
 permissions:
   contents: read
@@ -35,10 +38,12 @@ jobs:
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           DAYS: ${{ inputs.days || '60' }}
-        run: uv run python -m backtest.live_report --days "$DAYS" --out method_scores.json
+          CHECK_POST: ${{ inputs.check_post || '0' }}
+        run: uv run python -m backtest.live_report --days "$DAYS" --out method_scores.json --check-post "$CHECK_POST"
       - name: Keep the scores (resolved questions only)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: method-scores
           path: method_scores.json
+          if-no-files-found: ignore
           retention-days: 90

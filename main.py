@@ -1404,13 +1404,22 @@ def _check_market_history() -> bool:
 def _check_models(llms: dict, pools: dict) -> bool:
     """One-word call for every role with the live settings, and which newer models the bot would pick."""
     ok = True
-    for role in ("default", "claude_researcher", "gpt_forecaster", "gpt_researcher", "parser"):
+    for role in ("default", "claude_researcher", "gpt_forecaster", "gpt_researcher", "parser", "claude_parser"):
         try:
             asyncio.run(llms[role].invoke("Reply with the single word OK."))
             print(f"  model call, {role} ({llms[role].model}): OK")
         except Exception as exc:  # noqa: BLE001 - public log: the type only
             ok = False
             print(f"  model call, {role} ({llms[role].model}): FAILED ({type(exc).__name__})")
+    try:  # the stand-in parser must read a forecast into numbers, not just answer
+        read = asyncio.run(structure_output("I settle on these.\nPercentile 10: 1,200\nPercentile 50: 1.5 thousand\nPercentile 90: 2100",
+                                            list[Percentile], model=llms["claude_parser"]))
+        values = [round(p.value) for p in sorted(read, key=lambda p: p.percentile)]
+        print(f"  stand-in parser read {values}")
+        ok = ok and values == [1200, 1500, 2100]
+    except Exception as exc:  # noqa: BLE001
+        ok = False
+        print(f"  stand-in parser: FAILED ({type(exc).__name__})")
     claude, gpt = model_names()
     newer, notes = latest_models.candidates(os.environ, {"anthropic": claude, "openai": gpt})
     print(f"  newer models found: {newer or 'none'} {' '.join(notes)}")

@@ -112,12 +112,31 @@ def report(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def check_post(post_id: int) -> str:
+    """Can the record be read back from our private comment? Prints names only, never a forecast."""
+    import method_record
+    from metaculus_bot_review.client import ReviewClient
+
+    client = ReviewClient()
+    user_id = client.get_current_user_id()
+    private = [client.get_comment(c.id) if c.is_text_archived else c for c in client.get_own_comments(post_id=post_id, is_private=True, user_id=user_id)]
+    public = client.get_own_comments(post_id=post_id, is_private=False, user_id=user_id)
+    found = [r for c in private if (r := method_record.parse(c.text))]
+    leaked = sum(method_record.parse(c.text) is not None for c in public)
+    names = sorted(found[0]["variants"]) if found else []
+    return f"post {post_id}: {len(private)} private comment(s), {len(found)} with a record, {leaked} record(s) in public comments; variants {names}"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--check-post", type=int, default=0)
     parser.add_argument("--days", type=int, default=60)
     parser.add_argument("--dataset", default="", help="read this dataset.json instead of Metaculus")
     parser.add_argument("--out", default="method_scores.json")
     args = parser.parse_args()
+    if args.check_post:
+        print(check_post(args.check_post))
+        return
     if args.dataset:
         with open(args.dataset, encoding="utf-8") as f:
             rows = json.load(f)
