@@ -75,7 +75,7 @@ def export(tournament: str) -> list[dict]:
                     for c in client.get_own_comments(post_id=post_id, is_private=private, user_id=user_id)]
         comments = sorted((c for c in comments if "RESEARCH" in c.text), key=lambda c: c.created_at)
         research = split_sections(comments[0].text).get("research", "") if comments else ""
-        rows.append(row_from_post(post, research, str(comments[0].created_at) if comments else ""))
+        rows.append({**row_from_post(post, research, str(comments[0].created_at) if comments else ""), "research": research, "tournament": tournament})
     return rows
 
 
@@ -184,7 +184,7 @@ def main() -> None:
     ids = lambda text: {int(x) for x in text.split(",") if x.strip()}  # noqa: E731
 
     if args.step == "export":
-        rows = export(args.tournament)
+        rows = [row for name in args.tournament.split(",") for row in export(name.strip())]
         with open(args.questions, "w", encoding="utf-8") as f:
             json.dump(rows, f, ensure_ascii=False)
         print(f"{len(rows)} closed, unresolved questions; with Claude research {sum(bool(r['claude_research']) for r in rows)}; "
