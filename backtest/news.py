@@ -43,7 +43,13 @@ async def collect(items, guard: BudgetGuard, title=title, search=research_source
         try:
             rows.append({"post_id": post_id, "until": until.isoformat(), "news": await search(title(post_id), until)})
         except Exception as exc:  # noqa: BLE001 - one failed search must not lose the others
-            rows.append({"post_id": post_id, "until": until.isoformat(), "error": type(exc).__name__})
+            rows.append({"post_id": post_id, "until": until.isoformat(), "error": str(exc) if isinstance(exc, research_sources.SourceError) else type(exc).__name__,
+                         "detail": getattr(exc, "detail", "")})
+            if isinstance(exc, research_sources.AskNewsError):
+                guard.release_asknews(research_sources.ASKNEWS_CREDITS)
+            if len(rows) >= 3 and all("error" in r for r in rows[-3:]):
+                print("three failures in a row: stopped")
+                break
         await asyncio.sleep(pause)  # Pro plan: one request every two seconds
     return rows
 

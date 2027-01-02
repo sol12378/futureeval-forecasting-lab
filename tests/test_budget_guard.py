@@ -206,16 +206,18 @@ class BudgetGuardTests(unittest.TestCase):
         self.assertEqual(load_month_spend_by_slot(self.ledger, "2026-11")["openai"], {"1": 3.0, "2": 2.0})
 
     def test_asknews_credits_reset_every_month(self):
-        write(self.ledger, "2026-10", "a.json", {"cost_usd": {}, "asknews_credits": 600})
-        write(self.ledger, "2026-11", "b.json", {"cost_usd": {}, "asknews_calls": 2, "asknews_credits": 10})
+        write(self.ledger, "2026-10", "a.json", {"cost_usd": {}, "asknews_credits_billed": 600})
+        write(self.ledger, "2026-11", "b.json", {"cost_usd": {}, "asknews_calls": 2, "asknews_credits_billed": 10})
         write(self.ledger, "2026-11", "old.json", {"cost_usd": {}, "asknews_calls": 7})  # before credits were counted
         g = self.guard(ASKNEWS_MONTHLY_CREDITS="19")
         self.assertEqual(g.asknews_credits_before, 10)
         self.assertTrue(g.try_reserve_asknews(5))
         self.assertFalse(g.try_reserve_asknews(5))
         self.assertEqual((g.asknews_calls, g.asknews_credits), (1, 5))
-        self.assertIn('"asknews_credits": 5', g.write_record().read_text())
-        write(self.ledger, "2026-11", "c.json", {"cost_usd": {}, "asknews_credits": -1})
+        g.release_asknews(5)  # refused, so not billed
+        self.assertTrue(g.try_reserve_asknews(5))
+        self.assertIn('"asknews_credits_billed": 5', g.write_record().read_text())
+        write(self.ledger, "2026-11", "c.json", {"cost_usd": {}, "asknews_credits_billed": -1})
         with self.assertRaises(LedgerError):
             self.guard()
 

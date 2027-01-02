@@ -166,7 +166,7 @@ def validate_record(data: Any) -> dict:
         raise LedgerError("cost_usd must map only known providers")
     if not all(_is_cost(v) for v in costs.values()):
         raise LedgerError("cost_usd values must be finite numbers in 0..1000")
-    for counter in ("asknews_calls", "asknews_credits", "research_failures", "unpriced_calls"):
+    for counter in ("asknews_calls", "asknews_credits_billed", "research_failures", "unpriced_calls"):
         value = data.get(counter, 0)
         if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100_000:
             raise LedgerError(f"{counter} invalid")
@@ -247,7 +247,7 @@ def load_month_spend_by_slot(ledger_dir: Path, month: str) -> dict[str, dict[str
 
 
 def load_asknews_credits(ledger_dir: Path, month: str) -> int:
-    return sum(int(r.get("asknews_credits", 0)) for r in _iter_records(ledger_dir, month))
+    return sum(int(r.get("asknews_credits_billed", 0)) for r in _iter_records(ledger_dir, month))
 
 
 def load_submitted_keys(ledger_dir: Path, months: Iterable[str]) -> set[str]:
@@ -511,6 +511,11 @@ class BudgetGuard:
             self.asknews_credits += credits
             return True
 
+    def release_asknews(self, credits: int) -> None:
+        """A refused search is not billed."""
+        with self._lock:
+            self.asknews_credits -= credits
+
     def note_research_failure(self) -> None:
         with self._lock:
             self.research_failures += 1
@@ -574,7 +579,7 @@ class BudgetGuard:
             "unpriced_calls": self.unpriced_calls,
             "research_failures": self.research_failures,
             "asknews_calls": self.asknews_calls,
-            "asknews_credits": self.asknews_credits,
+            "asknews_credits_billed": self.asknews_credits,
             "key_slot": {p: self._slot(p) for p in PROVIDERS},
             "cost_by_key_slot": {p: {k: round(v, 6) for k, v in self.cost_by_slot[p].items()} for p in PROVIDERS},
             "questions": list(self.questions.values()),

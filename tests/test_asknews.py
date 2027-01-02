@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
+
+import httpx
 
 import research_sources
 from backtest import news
@@ -17,29 +18,36 @@ NOON = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
 
 class AskNewsTests(unittest.TestCase):
     def test_only_articles_collected_before_the_cut_off(self):
-        seen = {}
+        seen = []
 
-        class Sdk:
-            def __init__(self, **kwargs):
-                self.news = self
+        def reply(request):
+            seen.append(request)
+            if len(seen) == 1:
+                return httpx.Response(429)
+            return httpx.Response(200, json={"as_dicts": [
+                {"pub_date": f"2026-11-0{d}T10:30:00Z", "title": f"T{d}", "article_url": "u", "summary": "a\nb"} for d in (3, 9)]})
 
-            async def __aenter__(self):
-                return self
+        text = self.search(reply)
+        params = seen[-1].url.params
+        self.assertEqual(int(params["end_timestamp"]), int(NOON.timestamp()))
+        self.assertEqual(int(params["end_timestamp"]) - int(params["start_timestamp"]), 45 * 86400)
+        self.assertEqual(params["time_filter"], "crawl_date")
+        self.assertEqual(text.splitlines(), ["- [2026-11-09 10:30] T9 (u): a b", "- [2026-11-03 10:30] T3 (u): a b"])
 
-            async def __aexit__(self, *_):
-                return None
+    def test_refusal_keeps_the_detail_out_of_the_message(self):
+        with self.assertRaises(research_sources.AskNewsError) as caught:
+            self.search(lambda _r: httpx.Response(400, text="private detail"))
+        self.assertEqual((str(caught.exception), caught.exception.detail), ("AskNews HTTP 400", "private detail"))
 
-            async def search_news(self, **kwargs):
-                seen.update(kwargs)
-                article = lambda day: SimpleNamespace(pub_date=datetime(2026, 11, day), eng_title=f"T{day}", article_url="u", summary="a\nb")  # noqa: E731
-                return SimpleNamespace(as_dicts=[article(3), article(9)])
+    def search(self, reply):
+        client = httpx.AsyncClient
 
-        with patch("asknews_sdk.AsyncAskNewsSDK", Sdk):
-            text = asyncio.run(research_sources.asknews("Will X happen?", NOON))
-        self.assertEqual(seen["end_timestamp"], int(NOON.timestamp()))
-        self.assertEqual(seen["end_timestamp"] - seen["start_timestamp"], 45 * 86400)
-        self.assertEqual(seen["time_filter"], "crawl_date")
-        self.assertEqual(text.splitlines(), ["- [2026-11-09 00:00] T9 (u): a b", "- [2026-11-03 00:00] T3 (u): a b"])
+        async def no_wait(_seconds):
+            return None
+
+        with patch.object(research_sources.httpx, "AsyncClient", lambda **_k: client(transport=httpx.MockTransport(reply))), \
+                patch.object(research_sources.asyncio, "sleep", no_wait):
+            return asyncio.run(research_sources.asknews("Will X happen?", NOON))
 
     def test_past_search_counts_credits_and_survives_a_failure(self):
         async def search(text, until):

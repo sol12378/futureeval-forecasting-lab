@@ -46,6 +46,14 @@ class SourceError(RuntimeError):
     """HTTP failure with the URL (and any key in it) stripped."""
 
 
+class AskNewsError(SourceError):
+    """Refused search (not billed). `detail` is the provider's text: keep it out of public logs."""
+
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(f"AskNews HTTP {status}")
+        self.detail = detail
+
+
 def _check(resp: httpx.Response, name: str) -> None:
     if resp.status_code >= 400:
         raise SourceError(f"{name} HTTP {resp.status_code}")
@@ -129,15 +137,21 @@ async def asknews(question_text: str, until: datetime | None = None) -> str:
 
     The window filters on the collection date, so a replay of an old question cannot see later articles.
     """
-    from asknews_sdk import AsyncAskNewsSDK
-
     end = until or datetime.now(timezone.utc)
-    async with AsyncAskNewsSDK(api_key=_key("ASKNEWS_API_KEY"), scopes={"news"}) as sdk:
-        response = await asyncio.wait_for(sdk.news.search_news(
-            query=search_query(question_text), method="both", n_articles=15, return_type="dicts", time_filter="crawl_date",
-            start_timestamp=int((end - timedelta(days=ASKNEWS_DAYS)).timestamp()), end_timestamp=int(end.timestamp())), 60)
-    articles = sorted(response.as_dicts or [], key=lambda a: a.pub_date, reverse=True)
-    return "\n".join(f"- [{a.pub_date:%Y-%m-%d %H:%M}] {a.eng_title} ({a.article_url}): {_clip(a.summary, 700)}" for a in articles)
+    params = {"query": search_query(question_text), "method": "both", "n_articles": 15, "return_type": "dicts", "time_filter": "crawl_date",
+              "start_timestamp": int((end - timedelta(days=ASKNEWS_DAYS)).timestamp()), "end_timestamp": int(end.timestamp())}
+    headers = {"Authorization": f"Bearer {_key('ASKNEWS_API_KEY')}", "User-Agent": USER_AGENT}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+        for wait in (3, 10, None):
+            resp = await client.get("https://api.asknews.app/v1/news/search", params=params, headers=headers)
+            if resp.status_code != 429 or wait is None:
+                break
+            await asyncio.sleep(wait)  # Pro plan: one request every two seconds
+    if resp.status_code >= 400:
+        raise AskNewsError(resp.status_code, resp.text[:300])
+    articles = sorted(resp.json().get("as_dicts") or [], key=lambda a: a.get("pub_date") or "", reverse=True)
+    return "\n".join(f"- [{(a.get('pub_date') or '')[:16].replace('T', ' ')}] {a.get('eng_title') or a.get('title') or ''} "
+                     f"({a.get('article_url') or ''}): {_clip(a.get('summary') or '', 700)}" for a in articles)
 
 
 # -------------------------------------------------------------------------- markets
