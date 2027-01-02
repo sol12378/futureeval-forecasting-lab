@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "run_id": "53271090930",
+  "run_attempt": "1",
+  "mode": "test_questions",
+  "started_at": "2027-01-02T08:16:55.952688+00:00",
+  "finished_at": "2027-01-02T08:21:00.345244+00:00",
+  "cost_usd": {
+    "anthropic": 2.975892,
+    "openai": 0.435998
+  },
+  "unknown_provider_cost_usd": 0.0,
+  "unpriced_calls": 0,
+  "research_failures": 0,
+  "asknews_calls": 0,
+  "key_slot": {
+    "anthropic": 1,
+    "openai": 2
+  },
+  "cost_by_key_slot": {
+    "anthropic": {
+      "1": 2.975892
+    },
+    "openai": {
+      "2": 0.435998
+    }
+  },
+  "questions": [
+    {
+      "key": "46224:46451",
+      "url": "https://www.metaculus.com/questions/46224",
+      "status": "submitted",
+      "method": "blend",
+      "agents": 3
+    }
+  ],
+  "models": {
+    "forecaster": "anthropic/claude-opus-5-6",
+    "parser": "openai/gpt-6.2-sol"
+  },
+  "keys_switched_from": {
+    "anthropic": [],
+    "openai": []
+  },
+  "asknews": true,
+  "predictions_per_report": 8,
+  "forecaster_plan": [
+    "claude",
+    "claude",
+    "claude",
+    "claude",
+    "gpt",
+    "gpt",
+    "gpt",
+    "gpt"
+  ],
+  "research_sources": [
+    "claude_web",
+    "gpt_web",
+    "tavily",
+    "exa",
+    "markets",
+    "data",
+    "resolution_pages"
+  ],
+  "team": {
+    "claude": 3,
+    "gpt": 0,
+    "submit": "blend",
+    "costs": {
+      "claude_agent": [
+        3,
+        1.8624
+      ],
+      "referee": [
+        1,
+        0.4035
+      ]
+    }
+  },
+  "pace": {
+    "passes": 0,
+    "paced": false
+  },
+  "notes": [
+    "Bot Testing Area: open=9",
+    "Agent team fixed at 3 Claude, 0 GPT",
+    "VERIFIED on Metaculus: https://www.metaculus.com/questions/46224 (my latest forecast at 2027-01-02T08:20:51.676142+00:00)"
+  ]
+}
