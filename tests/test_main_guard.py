@@ -64,11 +64,12 @@ class MainGuardTests(unittest.TestCase):
 
         class Q:
             page_url = "https://example/9"
+            question_text = "Will it rain?"
 
-        async def boom(_self, _q):
+        async def boom(_text):
             raise ConnectionError("asknews down")
 
-        with patch.object(self.main.FallTemplateBot2026, "run_research", boom):
+        with patch.object(self.main.research_sources_mod, "asknews", boom):
             self.assertEqual(asyncio.run(bot.run_research(Q())), "")
         self.assertEqual(guard.research_failures, 1)
 
@@ -94,7 +95,7 @@ class MainGuardTests(unittest.TestCase):
     def test_asknews_cap_skips_search_without_calling_it(self):
         from budget_guard import BudgetGuard
 
-        guard = BudgetGuard.from_env("tournament", {"LEDGER_DIR": self.tmp.name, "ASKNEWS_TOTAL_CALL_CAP": "0"})
+        guard = BudgetGuard.from_env("tournament", {"LEDGER_DIR": self.tmp.name, "ASKNEWS_MONTHLY_CREDITS": "4"})
         bot = self.main.GuardedBot(llms={"default": "x", "parser": "x", "summarizer": "x",
                                          "researcher": "asknews/news-summaries"})
         bot.budget_guard = guard
@@ -103,10 +104,10 @@ class MainGuardTests(unittest.TestCase):
         class Q:
             page_url = "https://example/7"
 
-        async def never(_self, _q):
+        async def never(_text):
             raise AssertionError("AskNews must not be called past the cap")
 
-        with patch.object(self.main.FallTemplateBot2026, "run_research", never):
+        with patch.object(self.main.research_sources_mod, "asknews", never):
             self.assertEqual(asyncio.run(bot.run_research(Q())), "")
         self.assertEqual(guard.asknews_calls, 0)
 

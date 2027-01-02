@@ -939,10 +939,10 @@ class GuardedBot(TeamMixin, FallTemplateBot2026):
     async def _research_with(self, source: str, question: MetaculusQuestion) -> str:
         guard = self.budget_guard
         if source == "asknews":
-            if guard is not None and not guard.try_reserve_asknews_call():
-                logger.warning("AskNews search cap reached; skipping AskNews for %s", question.page_url)
+            if guard is not None and not guard.try_reserve_asknews(research_sources_mod.ASKNEWS_CREDITS):
+                logger.warning("AskNews credits for this month are used up; skipping AskNews for %s", question.page_url)
                 return ""
-            return await super().run_research(question)
+            return await research_sources_mod.asknews(question.question_text)
         if source == "market_history":
             return await market_history.describe(
                 question.question_text, question.resolution_criteria or "", question.close_time,
@@ -1768,6 +1768,8 @@ def run(run_mode: str) -> int:
             if fresh_mini and level == "ok" and mini_plan is None:
                 notes.append(f"MiniBench skipped: the rest of this month's budget is kept for the larger competitions ({len(fresh_mini)} question(s))")
             elif fresh_mini:
+                # MiniBench runs last; its questions would use up the AskNews credits of the larger competitions.
+                bot.research_sources = tuple(s for s in bot.research_sources if s != "asknews")
                 cost = _set_team(bot, mini_plan, notes) if level == "ok" else 0.0
                 selected = _plan_tournament_run(bot, guard, pace, level, fresh_mini, notes, cost)
                 expected.update({question_key(q): str(q.page_url) for q in selected})

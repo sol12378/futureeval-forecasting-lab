@@ -65,7 +65,7 @@ jobs:
       BUDGET_SOFT_RATIO: ${{ vars.BUDGET_SOFT_RATIO || '0.70' }}
       BUDGET_HARD_RATIO: ${{ vars.BUDGET_HARD_RATIO || '0.90' }}
       RUN_COST_CAP_USD: ${{ vars.RUN_COST_CAP_USD || '30' }}
-      ASKNEWS_TOTAL_CALL_CAP: ${{ vars.ASKNEWS_TOTAL_CALL_CAP || '150' }} # ~$15 prepaid AskNews wallet
+      ASKNEWS_MONTHLY_CREDITS: ${{ vars.ASKNEWS_MONTHLY_CREDITS || '650' }} # Pro plan: 500 included + a little of the prepaid wallet
       LEDGER_DIR: ops_ledger
       REQUIRE_LEDGER: "true"
     steps:

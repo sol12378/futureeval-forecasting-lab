@@ -2,6 +2,7 @@
 
 - tavily:  news/web search (TAVILY_API_KEY, 1,000 credits/month free)
 - exa:     neural web search with page text (EXA_API_KEY, $10/month free credit)
+- asknews: news archive with article summaries (ASKNEWS_API_KEY; Pro plan given to Metaculus bot makers).
 - markets: prices of prediction markets on the same event from Polymarket, Kalshi and Manifold (no
            key; see market_search.py). Metaculus rules allow using publicly available forecasts from
            other platforms; they are given to the model as evidence, never copied.
@@ -117,6 +118,26 @@ async def exa(question_text: str) -> str:
         date = (r.get("publishedDate") or "")[:10]
         lines.append(f"- [{date}] {r.get('title', '')} ({r.get('url', '')}): {_clip(r.get('text', ''), 900)}")
     return "\n".join(lines)
+
+
+ASKNEWS_CREDITS = 5  # one search that reaches further back than 48 hours
+ASKNEWS_DAYS = 45
+
+
+async def asknews(question_text: str, until: datetime | None = None) -> str:
+    """Articles AskNews had collected by `until` (now if empty), newest first. One search, 5 credits.
+
+    The window filters on the collection date, so a replay of an old question cannot see later articles.
+    """
+    from asknews_sdk import AsyncAskNewsSDK
+
+    end = until or datetime.now(timezone.utc)
+    async with AsyncAskNewsSDK(api_key=_key("ASKNEWS_API_KEY"), scopes={"news"}) as sdk:
+        response = await asyncio.wait_for(sdk.news.search_news(
+            query=search_query(question_text), method="both", n_articles=15, return_type="dicts", time_filter="crawl_date",
+            start_timestamp=int((end - timedelta(days=ASKNEWS_DAYS)).timestamp()), end_timestamp=int(end.timestamp())), 60)
+    articles = sorted(response.as_dicts or [], key=lambda a: a.pub_date, reverse=True)
+    return "\n".join(f"- [{a.pub_date:%Y-%m-%d %H:%M}] {a.eng_title} ({a.article_url}): {_clip(a.summary, 700)}" for a in articles)
 
 
 # -------------------------------------------------------------------------- markets

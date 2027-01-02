@@ -43,10 +43,9 @@ DEFAULT_SOFT_RATIO = 0.70
 DEFAULT_HARD_RATIO = 0.90
 # The full ensemble costs ~$1/question; MiniBench can open ~10 questions at once.
 DEFAULT_RUN_COST_CAP_USD = 30.0
-# AskNews prepaid wallet ($15 granted by the owner). Pay-as-you-go: $0.025/credit (latest-news
-# search = 1 credit) plus returned tokens at $5-12/M, i.e. roughly $0.03-0.09 per search.
-# 150 searches keeps the worst case near $13.5 of the $15.
-DEFAULT_ASKNEWS_TOTAL_CALL_CAP = 150
+# AskNews Pro: 500 credits a month included, then $0.02 per credit from the prepaid wallet ($14.88 on 2027-01-02;
+# the API stops when it is empty). 650 a month makes the wallet last through the four months of Pro access.
+DEFAULT_ASKNEWS_MONTHLY_CREDITS = 650
 # Charged when litellm cannot price a call (unknown model, missing usage).
 UNPRICED_CALL_CHARGE_USD = 0.50
 
@@ -167,7 +166,7 @@ def validate_record(data: Any) -> dict:
         raise LedgerError("cost_usd must map only known providers")
     if not all(_is_cost(v) for v in costs.values()):
         raise LedgerError("cost_usd values must be finite numbers in 0..1000")
-    for counter in ("asknews_calls", "research_failures", "unpriced_calls"):
+    for counter in ("asknews_calls", "asknews_credits", "research_failures", "unpriced_calls"):
         value = data.get(counter, 0)
         if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100_000:
             raise LedgerError(f"{counter} invalid")
@@ -247,13 +246,8 @@ def load_month_spend_by_slot(ledger_dir: Path, month: str) -> dict[str, dict[str
     return spend
 
 
-def load_total_asknews_calls(ledger_dir: Path) -> int:
-    """AskNews searches across ALL months: the prepaid wallet does not reset monthly."""
-    runs = ledger_dir / "runs"
-    if not runs.is_dir():
-        return 0
-    months = sorted(d.name for d in runs.iterdir() if d.is_dir() and re.fullmatch(r"\d{4}-\d{2}", d.name))
-    return sum(int(r.get("asknews_calls", 0)) for m in months for r in _iter_records(ledger_dir, m))
+def load_asknews_credits(ledger_dir: Path, month: str) -> int:
+    return sum(int(r.get("asknews_credits", 0)) for r in _iter_records(ledger_dir, month))
 
 
 def load_submitted_keys(ledger_dir: Path, months: Iterable[str]) -> set[str]:
@@ -307,8 +301,9 @@ class BudgetGuard:
     unpriced_calls: int = 0
     research_failures: int = 0
     asknews_calls: int = 0  # this run
-    asknews_calls_before: int = 0  # all earlier runs, all months
-    asknews_call_cap: int = DEFAULT_ASKNEWS_TOTAL_CALL_CAP
+    asknews_credits: int = 0  # this run
+    asknews_credits_before: int = 0  # earlier runs this month
+    asknews_credit_cap: int = DEFAULT_ASKNEWS_MONTHLY_CREDITS
     unknown_provider_cost: float = 0.0
     cost_by_slot: dict[str, dict[str, float]] = field(default_factory=lambda: {p: {} for p in PROVIDERS})
     key_slot: Any = None  # callable(provider) -> active 1-based key slot
@@ -344,8 +339,8 @@ class BudgetGuard:
         spend = load_month_spend(ledger_dir, month)
         slot_spend = load_month_spend_by_slot(ledger_dir, month)
         guard = cls(ledger_dir, mode, month, budgets, spend, slot_spend, soft, hard, run_cap)
-        guard.asknews_call_cap = int(_env_float(e, "ASKNEWS_TOTAL_CALL_CAP", DEFAULT_ASKNEWS_TOTAL_CALL_CAP, 0, 100_000))
-        guard.asknews_calls_before = load_total_asknews_calls(ledger_dir)
+        guard.asknews_credit_cap = int(_env_float(e, "ASKNEWS_MONTHLY_CREDITS", DEFAULT_ASKNEWS_MONTHLY_CREDITS, 0, 100_000))
+        guard.asknews_credits_before = load_asknews_credits(ledger_dir, month)
         return guard
 
     def exclude_slot_spend(self, provider: str, slot: int, amount: float) -> float:
@@ -507,12 +502,13 @@ class BudgetGuard:
             raise BudgetExceeded(f"Run cost ${self.run_total():.2f} reached cap ${self.run_cost_cap:.2f}; refusing {what}")
 
     # --------------------------------------------------------------- reporting
-    def try_reserve_asknews_call(self) -> bool:
-        """Count one AskNews search if the lifetime cap allows it."""
+    def try_reserve_asknews(self, credits: int) -> bool:
+        """Count one AskNews search if this month's credits allow it."""
         with self._lock:
-            if self.asknews_calls_before + self.asknews_calls >= self.asknews_call_cap:
+            if self.asknews_credits_before + self.asknews_credits + credits > self.asknews_credit_cap:
                 return False
             self.asknews_calls += 1
+            self.asknews_credits += credits
             return True
 
     def note_research_failure(self) -> None:
@@ -550,8 +546,8 @@ class BudgetGuard:
             )
             lines.append(f"    active key {self._slot(p)}; month per key: {per_key}")
         lines.append(
-            f"  AskNews searches: this run {self.asknews_calls}, total "
-            f"{self.asknews_calls_before + self.asknews_calls} / cap {self.asknews_call_cap}"
+            f"  AskNews: this run {self.asknews_calls} search(es), month "
+            f"{self.asknews_credits_before + self.asknews_credits} / {self.asknews_credit_cap} credits"
         )
         if self.research_failures:
             lines.append(f"  WARNING: research failed {self.research_failures} time(s); forecasted without news")
@@ -578,6 +574,7 @@ class BudgetGuard:
             "unpriced_calls": self.unpriced_calls,
             "research_failures": self.research_failures,
             "asknews_calls": self.asknews_calls,
+            "asknews_credits": self.asknews_credits,
             "key_slot": {p: self._slot(p) for p in PROVIDERS},
             "cost_by_key_slot": {p: {k: round(v, 6) for k, v in self.cost_by_slot[p].items()} for p in PROVIDERS},
             "questions": list(self.questions.values()),
