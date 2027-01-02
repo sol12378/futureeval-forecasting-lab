@@ -14,8 +14,8 @@ from budget_guard import LedgerError, _iter_records, current_month, previous_mon
 
 # Questions opening per day (ledger, 21 Nov to 30 Dec 2026: season 4.0; MiniBench 59 a round; Market Pulse 65 a quarter).
 RATES = {"FutureEval": 4.0, "MiniBench": 4.5, "Market Pulse": 0.75}
-# First estimates; the agents' figures come from the pilot of 2 January 2027.
-PRIOR = {"classic_claude": 0.90, "classic_gpt": 0.38, "claude_agent": 0.45, "gpt_agent": 0.28, "referee": 0.28}
+# First estimates; from the pilot of 2 January 2027 (7 test questions).
+PRIOR = {"classic_claude": 0.75, "classic_gpt": 0.36, "claude_agent": 0.52, "gpt_agent": 0.30, "referee": 0.24}
 PRIOR_WEIGHT = 5  # the estimates above count like this many measurements
 MAX_CLAUDE_AGENTS, MAX_GPT_AGENTS = 5, 3
 REFEREE_FROM = 2  # agents needed before a referee has something to settle

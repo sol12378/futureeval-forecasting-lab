@@ -1634,7 +1634,7 @@ def run(run_mode: str) -> int:
     if run_mode != "test_questions" and os.getenv("LOG_FORECAST_DETAILS", "").lower() != "true":
         # Actions logs of a public repo are public; keep open-question reasoning/predictions out of them.
         # The reasoning is still posted to Metaculus as the bot's (private) comment.
-        for name in ("__main__", "forecasting_tools"):
+        for name in ("__main__", "forecasting_tools", "live_agents", "agent_team"):
             logging.getLogger(name).setLevel(logging.WARNING)
 
     publish_to_metaculus = True

@@ -89,7 +89,7 @@ class EntryTests(unittest.TestCase):
         code, done = self.run_live()
         self.assertEqual(code, 0)
         self.assertEqual(done, [(1, False, 2), (2, False, 2), (3, True, 0), (4, True, 0)])
-        self.assertEqual(self.teams[3], ("final", 7, 8))  # three questions, a whole budget: the largest team
+        self.assertEqual(self.teams[3], ("final", 8, 8))  # three questions, a whole budget: the largest team
         self.assertEqual(self.teams[4], ("initial", 0, 2))
 
     def test_each_tournament_has_its_switch(self):

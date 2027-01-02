@@ -18,7 +18,7 @@ from budget_guard import BudgetGuard
 from tests.test_agentic import question
 
 NOW = datetime(2027, 1, 10, 12, tzinfo=timezone.utc)
-COSTS = dict(team_budget.PRIOR)
+COSTS = {"classic_claude": 0.9, "classic_gpt": 0.33, "claude_agent": 1.1, "gpt_agent": 0.3, "referee": 0.4}
 
 
 def claude_reply(*blocks, stop="tool_use", **extra):
@@ -56,6 +56,13 @@ class LiveAgentTests(unittest.TestCase):
         self.assertEqual(sent[2]["messages"][:2], sent[1]["messages"][:2])  # append-only
         self.assertAlmostEqual(result.cost, 3 * (1000 * 4e-6 + 100 * 2e-5))
         self.assertEqual(guard.add_cost.call_count, 3)
+
+    def test_budget_notice_travels_inside_the_tool_result(self):
+        _result, sent = self.run_claude(*[claude_reply(use("calc", expression="1+1")) for _ in range(5)],
+                                        claude_reply(use("submit_forecast", probability=0.3, rationale="r")))
+        last = sent[-1]["messages"][-1]["content"]
+        self.assertEqual([b["type"] for b in last], ["tool_result"])
+        self.assertIn("Call submit_forecast now", last[0]["content"])
 
     def test_metaculus_is_blocked_and_price_includes_searches(self):
         self.assertTrue(all("metaculus.com" in t["blocked_domains"] for t in live_agents.claude_tools(question())[:2]))
@@ -199,7 +206,7 @@ class PacingTests(unittest.TestCase):
         self.assertEqual((rich.claude, rich.gpt, rich.referee), (2, 2, True))
         self.assertEqual(team_budget.decide({"anthropic": 100, "openai": 30}, 104, COSTS).claude, 0)
         last = team_budget.decide({"anthropic": 200, "openai": 50}, 5, COSTS)
-        self.assertEqual((last.claude, last.gpt), (4, 3))
+        self.assertEqual((last.claude, last.gpt), (5, 3))
 
     def test_estimate_never_exceeds_the_allowance(self):
         for money in range(20, 800, 13):
@@ -225,7 +232,7 @@ class PacingTests(unittest.TestCase):
                 json.dump({"mode": "tournament", "cost_usd": {}, "team": {"costs": {"claude_agent": [45, 90.0]}}}, f)
             from pathlib import Path
 
-            self.assertAlmostEqual(team_budget.measured_costs(Path(folder), NOW)["claude_agent"], (5 * 1.1 + 90) / 50)
+            self.assertAlmostEqual(team_budget.measured_costs(Path(folder), NOW)["claude_agent"], (5 * team_budget.PRIOR["claude_agent"] + 90) / 50)
 
     def test_date_window_switch(self):
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")

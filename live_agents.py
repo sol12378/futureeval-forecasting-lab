@@ -194,10 +194,11 @@ async def run_claude(question, prompt: str, arm: Arm, model: str, result: AgentR
         replies = await asyncio.gather(*(_tool_reply(question, b["name"], b.get("input"), toolbox, result) for b in requests))
         if result.forecast is not None:
             return
-        reply: list[dict] = [{"type": "tool_result", "tool_use_id": b["id"], "content": text} for b, text in zip(requests, replies)]
         if round_no >= rounds - 2 or result.cost >= AGENT_COST_CAP:
-            reply.append({"type": "text", "text": "Research budget used up. Call submit_forecast now."})
-        messages.append({"role": "user", "content": reply})
+            # Inside the tool result: while a server tool is still waiting, the API accepts nothing but tool results.
+            replies[-1] += "\n\n[Research budget used up. Call submit_forecast now.]"
+        messages.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": b["id"], "content": text}
+                                                     for b, text in zip(requests, replies)]})
 
 
 # ------------------------------------------------------------------ GPT (Responses API)
@@ -253,7 +254,9 @@ async def run_arm(question, prompt: str, arm: Arm, model: str, pool=None, guard=
     except Exception as exc:  # noqa: BLE001 - one failed agent must not sink the question
         result.error = type(exc).__name__
         result.detail = str(exc)[:500]
-        logger.warning("agent %s failed: %s", arm.name, type(exc).__name__)
+        status = result.detail[:8] if isinstance(exc, ApiError) and result.detail.startswith("HTTP") else ""
+        logger.warning("agent %s failed in round %d: %s %s", arm.name, result.rounds, type(exc).__name__, status)
+        logger.info("agent failure detail: %s", result.detail)  # hidden in production: its logs are public
     result.tools += [{"tool": c["tool"], "ok": c["ok"]} for c in toolbox.calls]
     return result
 
