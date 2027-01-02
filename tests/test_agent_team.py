@@ -57,6 +57,22 @@ class LiveAgentTests(unittest.TestCase):
         self.assertAlmostEqual(result.cost, 3 * (1000 * 4e-6 + 100 * 2e-5))
         self.assertEqual(guard.add_cost.call_count, 3)
 
+    def test_three_views_are_asked_for_and_only_the_last_is_submitted(self):
+        prompt = live_agents.forecaster_prompt(question(), "SHARED", False, NOW)
+        self.assertIn("Only E3 is submitted", prompt)
+        self.assertNotIn("Only E3 is submitted", live_agents.referee_prompt(question(), "", [], NOW))
+        result, sent = self.run_claude(claude_reply(use("submit_forecast", outside_view=0.1, mechanics=0.2, probability=0.6, rationale="r")))
+        self.assertEqual((result.forecast, result.views), (0.6, {"outside_view": 0.1, "mechanics": 0.2}))
+        submit = next(t for t in sent[0]["tools"] if t["name"] == "submit_forecast")["input_schema"]
+        self.assertEqual(list(submit["properties"]), ["outside_view", "mechanics", "probability", "rationale"])
+        self.assertEqual(submit["required"], list(submit["properties"]))
+        plain = next(t for t in live_agents.claude_tools(question()) if t["name"] == "submit_forecast")["input_schema"]
+        self.assertEqual(list(plain["properties"]), ["probability", "rationale"])  # the referee keeps the plain form
+
+    def test_a_missing_view_does_not_cost_the_forecast(self):
+        result, _sent = self.run_claude(claude_reply(use("submit_forecast", probability=0.3, rationale="r")))
+        self.assertEqual((result.forecast, result.views), (0.3, {}))
+
     def test_budget_notice_travels_inside_the_tool_result(self):
         _result, sent = self.run_claude(*[claude_reply(use("calc", expression="1+1")) for _ in range(5)],
                                         claude_reply(use("submit_forecast", probability=0.3, rationale="r")))

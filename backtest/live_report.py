@@ -17,7 +17,7 @@ from backtest import scoring
 BASELINE = "classic"
 # Fixed on 2027-01-02, before the first question with both methods was forecast.
 MIN_QUESTIONS, MIN_GAIN, MIN_CONFIDENCE = 60, 2.0, 0.80
-RECORDS_FROM = "2027-01-02"  # no question before this day has a record of both methods
+RECORDS_FROM = "2027-01-03"  # the agents got their current instructions (live_agents.AGENT_METHOD) the evening before
 MAIN = ("submitted", "classic", "team", "agents_median", "referee", "classic_claude", "classic_gpt")
 
 

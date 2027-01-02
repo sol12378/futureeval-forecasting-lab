@@ -68,6 +68,7 @@ class AgentResult:
     tools: list[dict] = field(default_factory=list)
     error: str | None = None
     detail: str = ""  # provider error text: kept out of logs and public records
+    views: dict = field(default_factory=dict)  # partial forecasts written down before the submitted one
 
 
 # ------------------------------------------------------------------ question helpers
@@ -86,7 +87,8 @@ def kind_of(question) -> str:
     raise ValueError(f"unsupported question type {type(question).__name__}")
 
 
-def submit_spec(question) -> dict:
+def submit_spec(question, views: bool = False) -> dict:
+    """The submission tool. `views`: two partial forecasts are written down first; only the last one counts."""
     kind = kind_of(question)
     if kind == "binary":
         props = {"probability": {"type": "number", "description": "Probability of YES, 0 to 1"}}
@@ -99,6 +101,11 @@ def submit_spec(question) -> dict:
         props = {"percentile_values": {"type": "array", "items": item,
                                        "description": f"{len(PERCENTILES)} increasing values ({what}) at percentiles "
                                                       f"{', '.join(map(str, PERCENTILES))}"}}
+    if views:
+        answer, field = next(iter(props.items()))
+        props = {name: {**field, "description": f"{what} {field['description']}"} for name, what in (
+            ("outside_view", "Step E1, for the record only."), ("mechanics", "Step E2, for the record only."),
+            (answer, "Step E3, the forecast that is submitted."))}
     props["rationale"] = {"type": "string", "description": "Under 200 words: the decisive evidence with numbers and "
                                                            "dates, the calculation, and the main risk"}
     return {"name": "submit_forecast", "description": "Submit your final forecast. Call exactly once, at the end.",

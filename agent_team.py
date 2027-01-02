@@ -227,7 +227,8 @@ class TeamMixin:
             if team.referee is not None and team.referee.forecast is not None:
                 variants["referee"] = team.referee.forecast
             record = method_record.dump(used, variants, agents, team_method=team.method, stage=self.stage, models=self.team_models,
-                                        classic_forecasts=len(state["made"]), code=os.environ.get("GITHUB_SHA", "")[:12])
+                                        classic_forecasts=len(state["made"]), agent_method=live_agents.AGENT_METHOD,
+                                        views={a.spec: a.views for a in good if a.views}, code=os.environ.get("GITHUB_SHA", "")[:12])
             reasons = "\n\n".join(f"### {a.spec}\n{agentic.describe(question, a.forecast)}\n{a.rationale}" for a in agents if a.forecast is not None)
             state["note"] = (f"## Research agents\n{reasons}\n\n" if reasons else "") + record
         except Exception as exc:  # noqa: BLE001 - the record must not cost a submission
