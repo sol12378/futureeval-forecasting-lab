@@ -939,16 +939,9 @@ class GuardedBot(TeamMixin, FallTemplateBot2026):
     async def _research_with(self, source: str, question: MetaculusQuestion) -> str:
         guard = self.budget_guard
         if source == "asknews":
-            if guard is not None and not guard.try_reserve_asknews(research_sources_mod.ASKNEWS_CREDITS):
-                logger.warning("AskNews credits for this month are used up; skipping AskNews for %s", question.page_url)
-                return ""
-            try:
+            if guard is None:
                 return await research_sources_mod.asknews(question.question_text)
-            except research_sources_mod.AskNewsError as exc:
-                logger.warning("%s for %s", exc, question.page_url)  # status code only
-                if guard is not None:
-                    guard.release_asknews(research_sources_mod.ASKNEWS_CREDITS)
-                raise
+            return await research_sources_mod.asknews(question.question_text, guard.try_reserve_asknews, guard.release_asknews)
         if source == "market_history":
             return await market_history.describe(
                 question.question_text, question.resolution_criteria or "", question.close_time,

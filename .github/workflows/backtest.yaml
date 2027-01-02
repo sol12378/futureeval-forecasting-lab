@@ -6,7 +6,7 @@ on:
       task:
         description: "keys = are the API keys alive; dataset = export resolved questions; run = replay a split; leak = do models remember outcomes (agents = models); arms = compare procedures (agents = models)"
         type: choice
-        options: [keys, probe, dataset, run, leak, arms, numeric, shadow, shadow-score, calc, unresolved, news]
+        options: [keys, probe, dataset, run, leak, arms, numeric, shadow, shadow-score, calc, unresolved]
         default: keys
       days:
         description: "dataset: how many days back"
@@ -71,6 +71,7 @@ jobs:
         if: inputs.task == 'probe'
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          ASKNEWS_API_KEY: ${{ secrets.ASKNEWS_API_KEY }}
         run: uv run python -m backtest.probe
       - name: Export resolved questions
         if: inputs.task == 'dataset'
@@ -86,7 +87,7 @@ jobs:
           path: dataset.json
           retention-days: 14
       - name: Load spend ledger
-        if: inputs.task == 'news' || inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms' || inputs.task == 'numeric' || inputs.task == 'shadow' || inputs.task == 'calc'
+        if: inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms' || inputs.task == 'numeric' || inputs.task == 'shadow' || inputs.task == 'calc'
         env:
           LEDGER_DIR: ops_ledger
         run: bash scripts/ledger.sh pull
@@ -176,26 +177,8 @@ jobs:
           [ "$REFEREE" = none ] && REFEREE=""
           # EXTRA is split on purpose: it holds several flags
           uv run python -m backtest.run --split "$SPLIT" --agents "$AGENTS" --referee "$REFEREE" --only "$ONLY" $EXTRA
-      - name: Fetch AskNews articles as of past dates (encrypted for the caller)
-        if: inputs.task == 'news'
-        env:
-          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
-          ASKNEWS_API_KEY: ${{ secrets.ASKNEWS_API_KEY }}
-          ASKNEWS_MONTHLY_CREDITS: ${{ vars.ASKNEWS_MONTHLY_CREDITS || '650' }}
-          LEDGER_DIR: ops_ledger
-          REQUIRE_LEDGER: "true"
-          ONLY: ${{ inputs.only }}
-          CERT: ${{ inputs.extra }}
-        run: uv run python -m backtest.news --items "$ONLY" --cert "$CERT" --out news.bin
-      - name: Keep the encrypted articles
-        if: inputs.task == 'news'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: news
-          path: news.bin
-          retention-days: 1
       - name: Keep the results
-        if: always() && (inputs.task == 'news' || inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms' || inputs.task == 'numeric' || inputs.task == 'shadow' || inputs.task == 'calc')
+        if: always() && (inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms' || inputs.task == 'numeric' || inputs.task == 'shadow' || inputs.task == 'calc')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: results
@@ -203,12 +186,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
       - name: Collect new ledger records
-        if: always() && (inputs.task == 'news' || inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms' || inputs.task == 'numeric' || inputs.task == 'shadow' || inputs.task == 'calc')
+        if: always() && (inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms' || inputs.task == 'numeric' || inputs.task == 'shadow' || inputs.task == 'calc')
         env:
           LEDGER_DIR: ops_ledger
         run: bash scripts/ledger.sh collect ledger_out
       - name: Upload new ledger records
-        if: always() && (inputs.task == 'news' || inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms' || inputs.task == 'numeric' || inputs.task == 'shadow' || inputs.task == 'calc')
+        if: always() && (inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms' || inputs.task == 'numeric' || inputs.task == 'shadow' || inputs.task == 'calc')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ledger-records
@@ -221,7 +204,7 @@ jobs:
   # No third-party Python packages or LLM code run here.
   save_ledger:
     needs: backtest
-    if: ${{ always() && needs.backtest.result != 'skipped' && (inputs.task == 'news' || inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms' || inputs.task == 'numeric' || inputs.task == 'shadow' || inputs.task == 'calc') }}
+    if: ${{ always() && needs.backtest.result != 'skipped' && (inputs.task == 'run' || inputs.task == 'leak' || inputs.task == 'arms' || inputs.task == 'numeric' || inputs.task == 'shadow' || inputs.task == 'calc') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

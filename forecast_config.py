@@ -27,8 +27,8 @@ DEFAULTS = {
     "GPT_FORECAST_MODEL": "openai/gpt-6.2-sol",
     "GPT_FORECAST_EFFORT": "high",
     # Research sources run in parallel; their findings are concatenated for every forecaster.
-    # AskNews is opt-in (add "asknews"): its prepaid credit is nearly used up.
-    "RESEARCH_SOURCES": "claude_web,gpt_web,tavily,exa,markets,data,resolution_pages",
+    # AskNews (Pro plan for bot makers) has a monthly credit limit; see budget_guard.try_reserve_asknews.
+    "RESEARCH_SOURCES": "claude_web,gpt_web,asknews,tavily,exa,markets,data,resolution_pages",
     # After the parallel sources: one GPT web-search pass that looks for missing / conflicting facts.
     "RESEARCH_GAP_FILL": "true",
     "CLAUDE_RESEARCH_MODEL": "anthropic/claude-opus-5-6",

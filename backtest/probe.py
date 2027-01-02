@@ -1,8 +1,10 @@
 """Can the Actions runner reach each public data source the agents use? No keys printed, no LLM calls."""
 import asyncio
+import os
 import time
 from datetime import datetime, timezone
 
+import research_sources
 from agent_tools import Toolbox
 
 ASOF = datetime(2026, 12, 1, 18, tzinfo=timezone.utc)
@@ -21,6 +23,12 @@ CALLS = [
 
 
 async def main() -> None:
+    if os.getenv("ASKNEWS_API_KEY"):  # one 1-credit search; counts only, the articles are licensed
+        try:
+            text = await research_sources.asknews("Will the US Federal Reserve cut interest rates in January 2027?", lambda credits: credits == 1)
+            print(f"AskNews: ok, {len(text.splitlines())} articles, newest {text[2:20]}, {len(text)} chars")
+        except Exception as exc:  # noqa: BLE001
+            print(f"AskNews: FAILED {type(exc).__name__} {exc}")
     for label, box in (("as of 2026-12-01", Toolbox(ASOF)), ("live", Toolbox())):
         for name, args in CALLS:
             start = time.time()

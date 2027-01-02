@@ -66,7 +66,7 @@ class MainGuardTests(unittest.TestCase):
             page_url = "https://example/9"
             question_text = "Will it rain?"
 
-        async def boom(_text):
+        async def boom(*_args):
             raise ConnectionError("asknews down")
 
         with patch.object(self.main.research_sources_mod, "asknews", boom):
@@ -92,24 +92,24 @@ class MainGuardTests(unittest.TestCase):
         self.assertFalse(ok)  # 2 only has an old forecast
         self.assertTrue(any("Could not re-read 4:4" in line for line in lines))
 
-    def test_asknews_cap_skips_search_without_calling_it(self):
+    def test_asknews_without_credits_makes_no_request(self):
         from budget_guard import BudgetGuard
 
-        guard = BudgetGuard.from_env("tournament", {"LEDGER_DIR": self.tmp.name, "ASKNEWS_MONTHLY_CREDITS": "4"})
-        bot = self.main.GuardedBot(llms={"default": "x", "parser": "x", "summarizer": "x",
-                                         "researcher": "asknews/news-summaries"})
+        guard = BudgetGuard.from_env("tournament", {"LEDGER_DIR": self.tmp.name, "ASKNEWS_MONTHLY_CREDITS": "0"})
+        bot = self.main.GuardedBot(llms={"default": "x", "parser": "x", "summarizer": "x", "researcher": "no_research"})
         bot.budget_guard = guard
         bot.research_sources = ("asknews",)
 
         class Q:
             page_url = "https://example/7"
+            question_text = "Will it rain?"
 
-        async def never(_text):
-            raise AssertionError("AskNews must not be called past the cap")
+        async def never(*_args):
+            raise AssertionError("AskNews must not be called past the limit")
 
-        with patch.object(self.main.research_sources_mod, "asknews", never):
+        with patch.object(self.main.research_sources_mod, "_asknews", never):
             self.assertEqual(asyncio.run(bot.run_research(Q())), "")
-        self.assertEqual(guard.asknews_calls, 0)
+        self.assertEqual((guard.asknews_calls, guard.research_failures), (0, 0))
 
     def test_numeric_parsing_pins_six_percentiles(self):
         from types import SimpleNamespace

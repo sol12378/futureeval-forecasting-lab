@@ -85,7 +85,7 @@ class ModelSelectionTests(unittest.TestCase):
                     forecaster_plan({"FORECASTER_PLAN": bad})
         self.assertEqual(research_sources({}), ["claude_web", "gpt_web", "markets", "data", "resolution_pages"])  # no Tavily/Exa keys
         self.assertEqual(research_sources({"TAVILY_API_KEY": "t", "EXA_API_KEY": "e", "ASKNEWS_API_KEY": "k"}),
-                         ["claude_web", "gpt_web", "tavily", "exa", "markets", "data", "resolution_pages"])  # AskNews opt-in only
+                         ["claude_web", "gpt_web", "asknews", "tavily", "exa", "markets", "data", "resolution_pages"])
         self.assertEqual(research_sources({"ASKNEWS_API_KEY": "k", "RESEARCH_SOURCES": "gpt_web,asknews"}), ["gpt_web", "asknews"])
         with self.assertRaises(ValueError):
             research_sources({"RESEARCH_SOURCES": "google"})

@@ -21,6 +21,7 @@ real backstop; this guard only stops the bot from starting new expensive work.
 """
 from __future__ import annotations
 
+import calendar
 import json
 import logging
 import math
@@ -304,6 +305,7 @@ class BudgetGuard:
     asknews_credits: int = 0  # this run
     asknews_credits_before: int = 0  # earlier runs this month
     asknews_credit_cap: int = DEFAULT_ASKNEWS_MONTHLY_CREDITS
+    month_share: float = 1.0  # elapsed part of the month when the run started
     unknown_provider_cost: float = 0.0
     cost_by_slot: dict[str, dict[str, float]] = field(default_factory=lambda: {p: {} for p in PROVIDERS})
     key_slot: Any = None  # callable(provider) -> active 1-based key slot
@@ -341,6 +343,8 @@ class BudgetGuard:
         guard = cls(ledger_dir, mode, month, budgets, spend, slot_spend, soft, hard, run_cap)
         guard.asknews_credit_cap = int(_env_float(e, "ASKNEWS_MONTHLY_CREDITS", DEFAULT_ASKNEWS_MONTHLY_CREDITS, 0, 100_000))
         guard.asknews_credits_before = load_asknews_credits(ledger_dir, month)
+        today = now or datetime.now(timezone.utc)
+        guard.month_share = today.day / calendar.monthrange(today.year, today.month)[1]
         return guard
 
     def exclude_slot_spend(self, provider: str, slot: int, amount: float) -> float:
@@ -503,9 +507,15 @@ class BudgetGuard:
 
     # --------------------------------------------------------------- reporting
     def try_reserve_asknews(self, credits: int) -> bool:
-        """Count one AskNews search if this month's credits allow it."""
+        """Book one AskNews search if this month's credits allow it.
+
+        Archive searches (more than 1 credit) also follow the calendar, so that the last days of the month are not left
+        without any: at most the elapsed share of the month's credits plus a head start of a tenth.
+        """
         with self._lock:
-            if self.asknews_credits_before + self.asknews_credits + credits > self.asknews_credit_cap:
+            used = self.asknews_credits_before + self.asknews_credits + credits
+            share = min(1.0, self.month_share + 0.1) if credits > 1 else 1.0
+            if used > self.asknews_credit_cap * share:
                 return False
             self.asknews_calls += 1
             self.asknews_credits += credits

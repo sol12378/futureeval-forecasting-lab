@@ -46,14 +46,6 @@ class SourceError(RuntimeError):
     """HTTP failure with the URL (and any key in it) stripped."""
 
 
-class AskNewsError(SourceError):
-    """Refused search (not billed). `detail` is the provider's text: keep it out of public logs."""
-
-    def __init__(self, status: int, detail: str) -> None:
-        super().__init__(f"AskNews HTTP {status}")
-        self.detail = detail
-
-
 def _check(resp: httpx.Response, name: str) -> None:
     if resp.status_code >= 400:
         raise SourceError(f"{name} HTTP {resp.status_code}")
@@ -128,28 +120,44 @@ async def exa(question_text: str) -> str:
     return "\n".join(lines)
 
 
-ASKNEWS_CREDITS = 5  # one search that reaches further back than 48 hours
-ASKNEWS_DAYS = 45
+ASKNEWS_LATEST, ASKNEWS_ARCHIVE = 1, 5  # credits: a window within the last 48 hours, or one that reaches further back
 
 
-async def asknews(question_text: str, until: datetime | None = None) -> str:
-    """Articles AskNews had collected by `until` (now if empty), newest first. One search, 5 credits.
-
-    The window filters on the collection date, so a replay of an old question cannot see later articles.
-    """
-    end = until or datetime.now(timezone.utc)
-    params = {"query": search_query(question_text), "method": "both", "n_articles": 15, "return_type": "dicts", "time_filter": "crawl_date",
-              "start_timestamp": int((end - timedelta(days=ASKNEWS_DAYS)).timestamp()), "end_timestamp": int(end.timestamp())}
+async def _asknews(text: str, hours: int) -> list[dict]:
+    now = int(datetime.now(timezone.utc).timestamp())
+    params = {"query": text, "method": "both", "n_articles": 10, "return_type": "dicts", "time_filter": "crawl_date",  # 10 = most on Pro
+              "start_timestamp": now - hours * 3600, "end_timestamp": now}
     headers = {"Authorization": f"Bearer {_key('ASKNEWS_API_KEY')}", "User-Agent": USER_AGENT}
     async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
-        for wait in (3, 10, None):
+        for wait in (3, 8, 15, None):
             resp = await client.get("https://api.asknews.app/v1/news/search", params=params, headers=headers)
             if resp.status_code != 429 or wait is None:
                 break
             await asyncio.sleep(wait)  # Pro plan: one request every two seconds
-    if resp.status_code >= 400:
-        raise AskNewsError(resp.status_code, resp.text[:300])
-    articles = sorted(resp.json().get("as_dicts") or [], key=lambda a: a.get("pub_date") or "", reverse=True)
+    _check(resp, "AskNews")
+    return resp.json().get("as_dicts") or []
+
+
+async def asknews(question_text: str, reserve: Callable[[int], bool] = lambda _credits: True,
+                  release: Callable[[int], None] = lambda _credits: None) -> str:
+    """Articles on the question, newest first: the last two days always, the last 45 days while credits are plentiful.
+
+    `reserve` books credits before a search (False = skip it); `release` gives them back when the search was refused.
+    """
+    found: dict[str, dict] = {}
+    failure = None
+    for hours, credits in ((47, ASKNEWS_LATEST), (45 * 24, ASKNEWS_ARCHIVE)):
+        if not reserve(credits):
+            continue
+        try:
+            for a in await _asknews(search_query(question_text), hours):
+                found.setdefault(a.get("article_url") or a.get("title") or "", a)
+        except SourceError as exc:  # HTTP error: not billed
+            release(credits)
+            failure = exc
+    if failure and not found:
+        raise failure
+    articles = sorted(found.values(), key=lambda a: a.get("pub_date") or "", reverse=True)
     return "\n".join(f"- [{(a.get('pub_date') or '')[:16].replace('T', ' ')}] {a.get('eng_title') or a.get('title') or ''} "
                      f"({a.get('article_url') or ''}): {_clip(a.get('summary') or '', 700)}" for a in articles)
 
