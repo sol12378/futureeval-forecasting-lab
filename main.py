@@ -35,6 +35,8 @@ from forecast_config import (
     unpriced_models,
 )
 from api_keys import KeyPool, configured_key_order
+import latest_models
+import market_history
 import seasons
 import spend_pacing
 
@@ -931,6 +933,10 @@ class GuardedBot(FallTemplateBot2026):
                 logger.warning("AskNews search cap reached; skipping AskNews for %s", question.page_url)
                 return ""
             return await super().run_research(question)
+        if source == "market_history":
+            return await market_history.describe(
+                question.question_text, question.resolution_criteria or "", question.close_time,
+                question.scheduled_resolution_time)
         if source == "tavily":
             return await research_sources_mod.tavily(question.question_text)
         if source == "exa":
@@ -1011,6 +1017,7 @@ class GuardedBot(FallTemplateBot2026):
             "claude_web": "Web research (Claude)", "gpt_web": "Web research (GPT)", "asknews": "News (AskNews)",
             "tavily": "News search results (Tavily)", "exa": "Web search results (Exa)",
             "markets": "Prediction markets", "data": "Official data",
+            "market_history": "Calculated distribution from price history",
             "resolution_pages": "Resolution source pages (read directly; unverified page excerpts)",
         }
         titles.update({f"claude_pass:{name}": title for name, title, _focus in CLAUDE_PASSES})
@@ -1239,6 +1246,19 @@ def find_missed(questions, now: datetime, grace_minutes: int = 60) -> list[str]:
     return missed
 
 
+def find_missed_pulse(questions, now: datetime, hours: int, soon_hours: float = 2.0) -> list[str]:
+    """Market Pulse questions that closed in the last `hours`, or close very soon, without our forecast."""
+    missed = []
+    for q in questions:
+        closes = getattr(q, "close_time", None)
+        opened = getattr(q, "open_time", None)
+        if closes is None or q.already_forecasted or (opened is not None and opened > now):
+            continue
+        if now - timedelta(hours=hours) <= closes <= now + timedelta(hours=soon_hours):
+            missed.append(str(q.page_url))
+    return missed
+
+
 def audit(hours: int) -> int:
     """Coverage audit: every question opened in the last `hours` must carry our forecast."""
     check_environment(strict=True)
@@ -1246,7 +1266,10 @@ def audit(hours: int) -> int:
     now = datetime.now(timezone.utc)
     season_ids, season_note, no_season = seasons.running(client)
     lines, missed = [season_note], []
-    for label, tournament_id in (*(("FutureEval", i) for i in season_ids), ("MiniBench", client.CURRENT_MINIBENCH_ID)):
+    targets = [("FutureEval", i) for i in season_ids]
+    if _enabled("MINIBENCH_ENABLED"):
+        targets.append(("MiniBench", client.CURRENT_MINIBENCH_ID))
+    for label, tournament_id in targets:
         # Questions that opened before the bot went live are not "missed" (AUDIT_NOT_BEFORE, ISO UTC).
         since = now - timedelta(hours=hours)
         not_before = os.getenv("AUDIT_NOT_BEFORE", "").strip()
@@ -1263,6 +1286,17 @@ def audit(hours: int) -> int:
         forecasted = sum(1 for q in questions if q.already_forecasted)
         lines.append(f"{label} ({tournament_id}): opened in last {hours}h={len(questions)}, forecasted={forecasted}, missed={len(mine)}")
         missed += mine
+    if _enabled("MARKET_PULSE_ENABLED"):
+        pulse_ids, pulse_note = seasons.market_pulse(client)
+        lines.append(pulse_note)
+        for tournament_id in pulse_ids:
+            questions = asyncio.run(client.get_questions_matching_filter(ApiFilter(
+                allowed_tournaments=[tournament_id], allowed_statuses=["open", "closed", "resolved"],
+                group_question_mode="unpack_subquestions")))
+            mine = find_missed_pulse(questions, now, hours)
+            lines.append(f"Market Pulse ({tournament_id}): questions={len(questions)}, "
+                         f"forecasted={sum(1 for q in questions if q.already_forecasted)}, missed={len(mine)}")
+            missed += mine
     if missed:
         lines.append("MISSED (opened >60 min ago, no forecast): " + ", ".join(missed))
     else:
@@ -1311,7 +1345,42 @@ def selfcheck() -> int:
             else:
                 preview = " ".join(result.split())[:240]
                 print(f"  {source}: {len(result)} chars | {preview}")
-    return EXIT_OK if ok else EXIT_QUESTION_ERRORS
+    return EXIT_OK if (_check_market_history() and _check_models(llms, pools) and ok) else EXIT_QUESTION_ERRORS
+
+
+def _check_market_history() -> bool:
+    """The calculated distributions of Market Pulse, on its usual question shapes (public data, no LLM)."""
+    yahoo, now = "https://finance.yahoo.com/quote/{}/history/", datetime.now(timezone.utc)
+    shapes = [("NVDA minus AAPL", "difference of the returns " + yahoo.format("NVDA") + " " + yahoo.format("AAPL")),
+              ("oil minus stocks", "difference of the returns " + yahoo.format("CL%3DF") + " " + yahoo.format("ES%3DF")),
+              ("maximum VIX", "highest value"),
+              ("HY spread", "last available daily value https://fred.stlouisfed.org/series/BAMLH0A0HYM2")]
+    ok = True
+    for text, criteria in shapes:
+        try:
+            report = asyncio.run(market_history.describe(text, criteria, now, now + timedelta(days=11)))
+        except Exception as exc:  # noqa: BLE001
+            report = ""
+            print(f"  market history, {text}: {type(exc).__name__}")
+        ok = ok and bool(report)
+        print(f"  market history, {text}: {len(report)} chars | {' '.join(report.split())[:420]}")
+    return ok
+
+
+def _check_models(llms: dict, pools: dict) -> bool:
+    """One-word call for every role with the live settings, and which newer models the bot would pick."""
+    ok = True
+    for role in ("default", "claude_researcher", "gpt_forecaster", "gpt_researcher", "parser"):
+        try:
+            asyncio.run(llms[role].invoke("Reply with the single word OK."))
+            print(f"  model call, {role} ({llms[role].model}): OK")
+        except Exception as exc:  # noqa: BLE001 - public log: the type only
+            ok = False
+            print(f"  model call, {role} ({llms[role].model}): FAILED ({type(exc).__name__})")
+    claude, gpt = model_names()
+    newer, notes = latest_models.candidates(os.environ, {"anthropic": claude, "openai": gpt})
+    print(f"  newer models found: {newer or 'none'} {' '.join(notes)}")
+    return ok
 
 
 async def _gather_sources(one, sources, text, criteria):
@@ -1324,6 +1393,37 @@ def _close_order(question) -> float:
         return close.timestamp() if close is not None else float("inf")
     except (AttributeError, OverflowError, OSError, ValueError):
         return float("inf")
+
+
+def _enabled(name: str, default: bool = True) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    return default if not raw else raw == "true"
+
+
+def use_latest_models(bot, key_pools: dict, notes: list[str]) -> dict[str, str]:
+    """Move the bot to a newer model of the same families, if there is one that works."""
+    claude, gpt = model_names()
+    try:
+        llms, used, found = latest_models.adopt(
+            os.environ, {"anthropic": claude, "openai": gpt},
+            lambda overrides: build_llm_config({**os.environ, **overrides}, key_pools))
+    except Exception as exc:  # noqa: BLE001 - the pinned models keep working
+        notes.append(f"Model check failed ({type(exc).__name__}); using the pinned models")
+        return {}
+    bot._llms.update(llms)
+    notes.extend(found)
+    return used
+
+
+def _forecast_market_pulse(bot, guard: BudgetGuard, level: str, fresh: list, notes: list[str]) -> tuple[list, list]:
+    """Market Pulse questions close to their deadline: same ensemble, price history added, no extra web passes."""
+    passes, sources = bot.extra_claude_passes, bot.research_sources
+    bot.extra_claude_passes, bot.research_sources = 0, ("market_history", *sources)
+    try:
+        selected = _plan_tournament_run(bot, guard, None, level, fresh, notes)
+        return selected, asyncio.run(bot.forecast_questions(selected, return_exceptions=True))
+    finally:
+        bot.extra_claude_passes, bot.research_sources = passes, sources
 
 
 def _plan_tournament_run(bot, guard: BudgetGuard, pace, level: str, fresh: list, notes: list[str]) -> list:
@@ -1470,14 +1570,22 @@ def run(run_mode: str) -> int:
     forecast_reports: list = []
     exit_code = EXIT_OK
     notes: list[str] = []
+    used_models: dict[str, str] = {}
     try:
         if run_mode == "tournament":
             submitted = load_submitted_keys(guard.ledger_dir, [guard.month, previous_month(guard.month)])
             season_ids, season_note, _no_season = seasons.running(client)
             notes.append(season_note)
-            targets = [*(("FutureEval", i) for i in season_ids), ("MiniBench", client.CURRENT_MINIBENCH_ID)]
+            targets = [("FutureEval", i) for i in season_ids]
+            if _enabled("MINIBENCH_ENABLED"):
+                targets.append(("MiniBench", client.CURRENT_MINIBENCH_ID))
+            if _enabled("MARKET_PULSE_ENABLED"):
+                pulse_ids, pulse_note = seasons.market_pulse(client)
+                notes.append(pulse_note)
+                targets += [("Market Pulse", i) for i in pulse_ids]
             expected: dict[str, str] = {}
             fresh_all: list = []
+            fresh_pulse: list = []
             for label, tournament_id in targets:
                 questions = client.get_all_open_questions_from_tournament(tournament_id)
                 done = [q for q in questions if q.already_forecasted]
@@ -1491,12 +1599,24 @@ def run(run_mode: str) -> int:
                     # Ledger says we submitted but Metaculus shows no forecast: never risk a duplicate.
                     notes.append("LEDGER_MISMATCH: " + ", ".join(str(q.page_url) for q in blocked))
                     exit_code = max(exit_code, EXIT_LEDGER_MISMATCH)
-                fresh_all += fresh
+                if label == "Market Pulse":
+                    due = [q for q in fresh if seasons.due(q, datetime.now(timezone.utc))]
+                    if fresh:
+                        notes.append(f"Market Pulse: {len(due)} due now, {len(fresh) - len(due)} waiting for the last hours before they close")
+                    fresh_pulse += due
+                else:
+                    fresh_all += fresh
+            if fresh_all or fresh_pulse:
+                used_models = use_latest_models(bot, key_pools, notes)
             if fresh_all:
                 selected = _plan_tournament_run(bot, guard, pace, level, fresh_all, notes)
                 for q in selected:
                     expected[question_key(q)] = str(q.page_url)
                 forecast_reports += asyncio.run(bot.forecast_questions(selected, return_exceptions=True))
+            if fresh_pulse:
+                selected, reports = _forecast_market_pulse(bot, guard, level, fresh_pulse, notes)
+                expected.update({question_key(q): str(q.page_url) for q in selected})
+                forecast_reports += reports
             if expected:
                 still_missing = []
                 for _label, tournament_id in targets:
@@ -1535,7 +1655,7 @@ def run(run_mode: str) -> int:
         idle = run_mode == "tournament" and not guard.questions and guard.run_total() == 0 and exit_code == EXIT_OK
         record_path = "(idle run: no record written)" if idle else guard.write_record(
             {
-                "models": {"forecaster": claude_model, "parser": gpt_model},
+                "models": {"forecaster": used_models.get("anthropic", claude_model), "parser": used_models.get("openai", gpt_model)},
                 "keys_switched_from": {p: pool.switched_from for p, pool in key_pools.items()},
                 "asknews": has_asknews(),
                 "predictions_per_report": prediction_count,

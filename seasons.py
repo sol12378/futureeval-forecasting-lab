@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 SEASON = re.compile(r"\b(spring|summer|fall|autumn|winter)\b", re.I)
 SERIES = re.compile(r"futureeval|\baib\b|ai benchmark", re.I)
 OTHER = re.compile(r"\bpros?\b|minibench|\bcup\b|market pulse|testing", re.I)
+MARKET_PULSE = re.compile(r"market-pulse-\d\dq[1-4]")
+MARKET_PULSE_HOURS = 6.0  # 18 chances at one run every 20 minutes
 ALARM_AFTER = timedelta(days=5)  # no running season this long after the last one closed: tell the owner
 
 
@@ -39,14 +41,44 @@ def parse(projects: list[dict]) -> list[Season]:
     return sorted(found, key=lambda s: s.id)
 
 
-def fetch(client) -> list[Season]:
+def parse_market_pulse(projects: list[dict]) -> list[Season]:
+    """Quarterly Market Pulse tournaments: bots are eligible for prizes there as well."""
+    return [Season(int(p["id"]), str(p["slug"]), _time(p.get("start_date")), _time(p.get("close_date")))
+            for p in projects if p.get("id") and MARKET_PULSE.fullmatch(str(p.get("slug") or ""))]
+
+
+def _projects(client) -> list[dict]:
     import requests
 
     client._sleep_between_requests()
     response = requests.get(f"{client.base_url}/projects/tournaments/", timeout=30, **client._get_auth_headers())
     response.raise_for_status()
     data = response.json()
-    return parse(data if isinstance(data, list) else data.get("results") or [])
+    return data if isinstance(data, list) else data.get("results") or []
+
+
+def fetch(client) -> list[Season]:
+    return parse(_projects(client))
+
+
+def market_pulse(client, now: datetime | None = None) -> tuple[list[int], str]:
+    """Ids of the running Market Pulse tournaments and a note for the log."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        found = parse_market_pulse(_projects(client))
+    except Exception as exc:  # noqa: BLE001 - tried again 20 minutes later
+        return [], f"Market Pulse list unavailable ({type(exc).__name__})"
+    live = [s for s in found if s.start and s.close and s.start <= now <= s.close]
+    return [s.id for s in live], f"Market Pulse running: {', '.join(f'{s.slug} ({s.id})' for s in live) or 'none'}"
+
+
+def due(question, now: datetime, hours: float = MARKET_PULSE_HOURS) -> bool:
+    """Market Pulse scores only the forecast standing when a question closes, so forecast in the last hours."""
+    closes = getattr(question, "close_time", None)
+    if closes is None:
+        return True
+    closes = closes if closes.tzinfo else closes.replace(tzinfo=timezone.utc)
+    return now < closes <= now + timedelta(hours=hours)
 
 
 def running(client, now: datetime | None = None) -> tuple[list[int], str, bool]:
@@ -60,4 +92,7 @@ def running(client, now: datetime | None = None) -> tuple[list[int], str, bool]:
     last = max((s.close for s in seasons if s.close), default=None)
     ids = sorted({s.id for s in live} | {pinned})
     note = f"FutureEval seasons running: {', '.join(f'{s.slug} ({s.id})' for s in live) or 'none'}"
-    return ids, note, not live and last is not None and now - last > ALARM_AFTER
+    upcoming = [s for s in seasons if s.start is not None and s.start > now]
+    if not live and upcoming:
+        note += f"; next: {upcoming[0].slug} from {upcoming[0].start:%Y-%m-%d}"
+    return ids, note, not live and not upcoming and last is not None and now - last > ALARM_AFTER

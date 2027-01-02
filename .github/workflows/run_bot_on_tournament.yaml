@@ -1,5 +1,5 @@
 name: Forecast on new AI tournament questions
-# FutureEval Fall 2026 (33121) + MiniBench. Questions stay open ~3 hours, so poll every 20 min.
+# Running FutureEval season + MiniBench + Market Pulse. Questions stay open ~3 hours, so poll every 20 min.
 on:
   workflow_dispatch:
   schedule:
@@ -20,6 +20,9 @@ jobs:
     timeout-minutes: 50
     env:
       ENABLE_LIVE_FORECASTS: ${{ vars.ENABLE_LIVE_FORECASTS }}
+      MINIBENCH_ENABLED: ${{ vars.MINIBENCH_ENABLED }} # false = skip MiniBench (empty = on)
+      MARKET_PULSE_ENABLED: ${{ vars.MARKET_PULSE_ENABLED }} # false = skip Market Pulse (empty = on)
+      MODEL_AUTO_LATEST: ${{ vars.MODEL_AUTO_LATEST }} # false = stay on the pinned models (empty = newest Opus / Sol)
       CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
       GPT_MODEL: ${{ vars.GPT_MODEL }}
       GPT_REASONING_EFFORT: ${{ vars.GPT_REASONING_EFFORT }}
@@ -74,7 +77,7 @@ jobs:
         run: bash scripts/ledger.sh pull
       - name: Install upstream-locked dependencies
         run: uv sync --locked
-      - name: Forecast FutureEval and MiniBench
+      - name: Forecast FutureEval, MiniBench and Market Pulse
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

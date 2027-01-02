@@ -37,6 +37,12 @@ class SeasonTests(unittest.TestCase):
         self.assertFalse(self.ids("2027-01-09", LIST[:1])[2])
         self.assertTrue(self.ids("2027-01-20", LIST[:1])[2])
 
+    def test_no_alarm_while_the_next_season_is_announced(self):
+        later = [LIST[0], {**LIST[1], "start_date": "2027-01-25T00:00:00Z"}]
+        ids, note, alarm = self.ids("2027-01-20", later)
+        self.assertFalse(alarm)
+        self.assertIn("next: spring-futureeval-2027 from 2027-01-25", note)
+
     def test_unreadable_list_keeps_the_pinned_season(self):
         with mock.patch.object(seasons, "fetch", side_effect=RuntimeError("token abc")):
             ids, note, alarm = seasons.running(CLIENT)

@@ -24,7 +24,7 @@ from api_keys import is_credit_exhausted
 logger = logging.getLogger(__name__)
 
 MODELS = {
-    "opus": "anthropic/claude-opus-5-5",
+    "opus": "anthropic/claude-opus-5-6",
     "fable": "anthropic/claude-fable-5-2",
     "gpt": "openai/gpt-6.2-sol",
     # Cheap stand-ins for screening ideas in the backtest, never for live forecasts.

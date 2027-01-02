@@ -17,7 +17,7 @@ from backtest import public_data
 MODELS = {
     "haiku": ("anthropic", "anthropic/claude-haiku-5-5", {"reasoning_effort": "low"}),
     "luna": ("openai", "openai/gpt-6-luna", {"reasoning_effort": "low"}),
-    "opus": ("anthropic", "anthropic/claude-opus-5-5", {"reasoning_effort": "low"}),
+    "opus": ("anthropic", "anthropic/claude-opus-5-6", {"reasoning_effort": "low"}),
     "sol": ("openai", "openai/gpt-6.2-sol", {"reasoning_effort": "low"}),
     "haiku45": ("anthropic", "anthropic/claude-haiku-4-5", {}),  # control: training data ends mid-2025
     "gpt41mini": ("openai", "openai/gpt-4.1-mini", {}),  # control: training data ends mid-2024

@@ -39,6 +39,27 @@ def org_fingerprint(resp: httpx.Response) -> str:
     return hashlib.sha256(org.encode()).hexdigest() if org else ""
 
 
+def check_models(client: httpx.Client, provider: str, headers: dict) -> None:
+    """The newest model of each family the key can list, and one call with the live settings."""
+    import latest_models
+    from forecast_config import model_names
+
+    pinned = dict(zip(("anthropic", "openai"), model_names()))[provider].split("/", 1)[1]
+    listed = client.get(latest_models.URLS[provider], headers=headers)
+    ids = [m["id"] for m in listed.json().get("data", [])] if listed.status_code == 200 else []
+    print(f"  model list -> HTTP {listed.status_code}; newest of the family: {latest_models.newest(provider, ids)}; pinned: {pinned}")
+    if provider == "anthropic":
+        call = client.post("https://api.anthropic.com/v1/messages", headers=headers, timeout=120, json={
+            "model": pinned, "max_tokens": 2000, "thinking": {"type": "adaptive"}, "output_config": {"effort": "xhigh"},
+            "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 1}],
+            "messages": [{"role": "user", "content": "Reply with the single word OK. Do not search."}]})
+    else:
+        call = client.post("https://api.openai.com/v1/responses", headers=headers, timeout=120, json={
+            "model": pinned, "reasoning": {"effort": "high"}, "tools": [{"type": "web_search"}],
+            "input": "Reply with the single word OK. Do not search."})
+    print(f"  {pinned} with live settings -> {describe(call)}")
+
+
 def main() -> None:
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=now.day - 1)
@@ -68,6 +89,7 @@ def main() -> None:
                 }
             orgs[name] = org_fingerprint(ping)
             print(f"{name}: minimal request -> {describe(ping)}")
+            check_models(client, provider, headers)
             for label, (url, params) in probes.items():
                 resp = client.get(url, headers=headers, params=params)
                 print(f"  {label} -> {describe(resp)}")

@@ -4,7 +4,7 @@ Metaculus公式テンプレート [metac-bot-template](https://github.com/Metacu
 FutureEval Fall 2026（project `33121` / `fall-futureeval-2026`）とMiniBench（`minibench`）に、
 人手を介さない完全自律運用で予測と根拠コメントを提出します。
 
-- 主予測：Claude Opus 5.5（`anthropic/claude-opus-5-5`）
+- 主予測：Claude Opus 5.6（`anthropic/claude-opus-5-6`）。新しい Opus / GPT Sol が出ると自動で切り替わる（下記）
 - 構造化出力の解析：GPT-6.2 Sol（`openai/gpt-6.2-sol`、推論effort=low）
 - 最新ニュース：AskNews（未設定の場合はリサーチなし。LLMに架空の「Web検索」をさせることはしない）
 - APIキー：Claude・GPTとも、1本目のクレジットが切れたら2本目に自動で切り替え
@@ -162,6 +162,9 @@ GitHub Actionsのジョブが失敗すると、リポジトリ所有者にメー
 - 本番のコードにも入れたが、初期設定はオフ。Variable `CALC_FORECASTS_PER_MONTH` に月の上限問数を入れると動く（空または0でオフ）。失敗した場合や計算できない問題では、元の予測をそのまま提出する。
 
 ### 新シーズンの自動検出（2026-12-17〜）
+- `latest_models.py` が予測の直前に各社のモデル一覧を読み、同じ系列（Opus / Sol）の新しい版を使う。料金が分かり、単価が今の1.5倍以下で、試し呼び出しに成功したものだけを採用し、だめなら今のモデルを続ける。`MODEL_AUTO_LATEST=false` で固定。
+- Market Pulse（四半期ごと、Bot も賞金対象）は締切時点の予測だけが採点されるため、締切の6時間前から予測する。騰落率の差・金利・スプレッド・VIX 最大値の問題には、`market_history.py` が過去の値動きから計算した分布を資料に加える。
+- 大会ごとの停止スイッチ：`MINIBENCH_ENABLED=false`、`MARKET_PULSE_ENABLED=false`（未設定は参加）。
 - `seasons.py` が Metaculus の大会一覧を毎回読み、開催中の FutureEval を自動で対象にする。一覧を読めないときはライブラリの固定番号を使う。
 - シーズン終了から5日たっても次の大会が見つからない場合は、Coverage audit が失敗してメールで知らせる。
 

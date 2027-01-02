@@ -51,7 +51,7 @@ class ModelSelectionTests(unittest.TestCase):
         creds = {"METACULUS_TOKEN": "x", "ANTHROPIC_API_KEY": "a", "OPENAI_API_KEY": "g", "CLAUDE_MODEL": "", "GPT_MODEL": ""}
         with patch.dict(sys.modules, {"forecasting_tools": self._fake_module()}):
             d = build_llm_config(creds)
-            self.assertEqual(d["default"].params["model"], "anthropic/claude-opus-5-5")
+            self.assertEqual(d["default"].params["model"], "anthropic/claude-opus-5-6")
             self.assertIsNone(d["default"].params["temperature"])
             self.assertEqual(d["parser"].params["model"], "openai/gpt-6.2-sol")
             self.assertEqual(d["parser"].params["reasoning_effort"], "low")

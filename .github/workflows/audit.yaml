@@ -23,6 +23,8 @@ jobs:
     env:
       # check_environment() requires at least one LLM key to be present; none is used here.
       AUDIT_HOURS: ${{ inputs.hours || '24' }}
+      MINIBENCH_ENABLED: ${{ vars.MINIBENCH_ENABLED }}
+      MARKET_PULSE_ENABLED: ${{ vars.MARKET_PULSE_ENABLED }}
       AUDIT_NOT_BEFORE: "2026-11-21T02:50:00Z" # live submission started here
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

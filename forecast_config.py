@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import os
 
-# Claude Opus 5.5 ($4 / $20 per MTok). Thinking is always on; effort defaults to medium.
-DEFAULT_CLAUDE_MODEL = "anthropic/claude-opus-5-5"
+# Claude Opus 5.6 ($4 / $20 per MTok). Thinking is always on; effort defaults to medium.
+# A newer Opus or Sol is picked up by latest_models.py before these defaults are edited.
+DEFAULT_CLAUDE_MODEL = "anthropic/claude-opus-5-6"
 # GPT-6.2 Sol ($2 / $10 per MTok): OpenAI's current balanced flagship, used at low
 # reasoning effort to turn Claude's free-text forecast into validated structured output.
 DEFAULT_GPT_MODEL = "openai/gpt-6.2-sol"
@@ -28,7 +29,7 @@ DEFAULTS = {
     "RESEARCH_SOURCES": "claude_web,gpt_web,tavily,exa,markets,data,resolution_pages",
     # After the parallel sources: one GPT web-search pass that looks for missing / conflicting facts.
     "RESEARCH_GAP_FILL": "true",
-    "CLAUDE_RESEARCH_MODEL": "anthropic/claude-opus-5-5",
+    "CLAUDE_RESEARCH_MODEL": "anthropic/claude-opus-5-6",
     "GPT_RESEARCH_MODEL": "openai/gpt-6.2-sol",
     "GPT_RESEARCH_EFFORT": "low",
 }
