@@ -67,9 +67,9 @@ GitHub Actionsのジョブが失敗すると、リポジトリ所有者にメー
 
 ## AskNews無料枠の受け取り方（Metaculus公式Resourcesページより）
 
-1. https://my.asknews.app で、**MetaculusのBotアカウントと同じメールアドレス**でアカウントを作成します。
-2. AskNewsのDiscordで @freqai に連絡するか、contact@asknews.app にメールで以下を送ります：Bot名、AskNewsに登録したメールアドレス、氏名、LinkedInプロフィール、所属（会社・研究室・個人）。
-3. AskNews側で無料枠（月1,000回、大会全体で4,000回、5M tokens）が有効化されたら、APIキーを発行して `ASKNEWS_API_KEY` に登録します。
+1. https://my.asknews.app でアカウントを作成します。
+2. 各シーズンの受付期間内に、metaculus@asknews.app へメールで送ります: Bot名、AskNews に登録したメールアドレス、本人確認バッジ付きの LinkedIn プロフィール。2027年春の受付は1月1日〜14日、先着75枠、4か月分。
+3. 承認されたら `ASKNEWS_API_KEY` を登録し、Variable `RESEARCH_SOURCES` に `asknews` を加え、`ASKNEWS_TOTAL_CALL_CAP` を引き上げます。
 
 - 最新ニュース（48時間以内）の検索は1回、過去記事の検索は5回として数えます。このBotは最新ニュースを1問1回だけ使います。
 - アカウントは1人（1チーム）1つまでで、毎シーズン更新が必要です。大会以外の用途には使えません。

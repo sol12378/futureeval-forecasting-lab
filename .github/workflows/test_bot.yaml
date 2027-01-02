@@ -16,6 +16,9 @@ on:
       team:
         description: "Research agents per question: CLAUDE,GPT such as 2,1, or off (empty = repository default)"
         default: ""
+      rounds:
+        description: "Most steps per research agent (empty = default 12; 4 tests the early stop)"
+        default: ""
       posts:
         description: "Only these post ids (comma list, empty = all open test questions)"
         default: ""
@@ -45,6 +48,7 @@ jobs:
       RESEARCH_SOURCES: ${{ inputs.research || vars.RESEARCH_SOURCES }}
       RESEARCH_GAP_FILL: ${{ vars.RESEARCH_GAP_FILL }}
       AGENT_TEAM: ${{ inputs.team || vars.AGENT_TEAM }}
+      AGENT_MAX_ROUNDS: ${{ inputs.rounds }}
       SUBMIT_METHOD: ${{ vars.SUBMIT_METHOD }}
       TEST_POSTS: ${{ inputs.posts }}
       TEST_LIMIT: ${{ inputs.limit }}

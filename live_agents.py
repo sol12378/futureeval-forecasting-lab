@@ -242,10 +242,11 @@ async def run_gpt(question, prompt: str, arm: Arm, model: str, result: AgentResu
 
 
 # ------------------------------------------------------------------ entry points
-async def run_arm(question, prompt: str, arm: Arm, model: str, pool=None, guard=None, rounds: int = MAX_ROUNDS,
+async def run_arm(question, prompt: str, arm: Arm, model: str, pool=None, guard=None, rounds: int = 0,
                   time_limit: float = TIME_LIMIT_S) -> AgentResult:
     """Never raises: a failed agent returns a result without a forecast."""
     result, toolbox = AgentResult(arm.name), Toolbox()
+    rounds = rounds or int(os.environ.get("AGENT_MAX_ROUNDS", "").strip() or MAX_ROUNDS)
     runner = run_claude if arm.provider == "anthropic" else run_gpt
     try:
         await asyncio.wait_for(runner(question, prompt, arm, model, result, toolbox, pool, guard, rounds), time_limit)
