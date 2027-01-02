@@ -1303,6 +1303,10 @@ def audit(hours: int) -> int:
     targets = [("FutureEval", i) for i in season_ids]
     if _enabled("MINIBENCH_ENABLED"):
         targets.append(("MiniBench", client.CURRENT_MINIBENCH_ID))
+    if _enabled("ACX_ENABLED"):
+        acx_ids, acx_note = seasons.acx(client)
+        lines.append(acx_note)
+        targets += [("ACX", i) for i in acx_ids]
     for label, tournament_id in targets:
         # Questions that opened before the bot went live are not "missed" (AUDIT_NOT_BEFORE, ISO UTC).
         since = now - timedelta(hours=hours)
@@ -1461,19 +1465,25 @@ def _probe_providers(bot, key_pools: dict, guard: BudgetGuard, notes: list[str])
     return bool(empty)
 
 
-def _plan_team(bot, guard: BudgetGuard, windows: list, in_hand: int, notes: list[str]) -> float:
-    """Set the number of research agents for this run; returns the estimated cost per question."""
+def _set_team(bot, plan, notes: list[str]) -> float:
+    bot.team_arms, bot.team_referee = tuple(live_agents.team(plan.claude, plan.gpt)), plan.referee
+    notes.append(plan.note)
+    return sum(plan.cost.values())
+
+
+def _team_plans(guard: BudgetGuard, windows: list, in_hand: int, in_hand_mini: int = 0):
+    """Research agents per question for (all other competitions, MiniBench); None = no money for MiniBench."""
     now = datetime.now(timezone.utc)
     costs = team_budget.measured_costs(guard.ledger_dir, now)
     fixed = team_budget.parse_fixed(os.getenv("AGENT_TEAM", ""))
     if fixed is not None:
-        plan = team_budget.fixed(*fixed, costs)
-    else:
-        left = {p: guard.money_left(p) for p in ("anthropic", "openai")}
-        plan = team_budget.decide(left, team_budget.expected_questions(windows, in_hand, now), costs)
-    bot.team_arms, bot.team_referee = tuple(live_agents.team(plan.claude, plan.gpt)), plan.referee
-    notes.append(plan.note)
-    return sum(plan.cost.values())
+        return (team_budget.fixed(*fixed, costs),) * 2
+    left = {p: guard.money_left(p) for p in ("anthropic", "openai")}
+    mini = [w for w in windows if w[0] == "MiniBench"]
+    questions = team_budget.expected_questions([w for w in windows if w[0] != "MiniBench"], in_hand, now)
+    if not mini and not in_hand_mini:
+        return team_budget.decide(left, questions, costs), None
+    return team_budget.split(left, questions, team_budget.expected_questions(mini, in_hand_mini, now), costs)
 
 
 def use_latest_models(bot, key_pools: dict, notes: list[str]) -> dict[str, str]:
@@ -1700,9 +1710,14 @@ def run(run_mode: str) -> int:
                 pulse_ids, pulse_note = seasons.market_pulse(client)
                 notes.append(pulse_note)
                 targets += [("Market Pulse", i) for i in pulse_ids]
+            if _enabled("ACX_ENABLED"):
+                acx_ids, acx_note = seasons.acx(client)
+                notes.append(acx_note)
+                targets += [("ACX", i) for i in acx_ids]
             expected: dict[str, str] = {}
             replaced: set[str] = set()  # Market Pulse: a forecast made before this run does not count as done
             fresh_all: list = []
+            fresh_mini: list = []
             fresh_pulse: dict[str, list] = {"initial": [], "final": []}
             run_started = datetime.now(timezone.utc)
             for label, tournament_id in targets:
@@ -1724,17 +1739,21 @@ def run(run_mode: str) -> int:
                         if stage:
                             fresh_pulse[stage].append(q)
                     notes.append(f"Market Pulse: initial forecasts {len(fresh_pulse['initial'])}, final forecasts {len(fresh_pulse['final'])}")
+                elif label == "MiniBench":
+                    fresh_mini += fresh
                 else:
                     fresh_all += fresh
             cost = 0.0
-            if fresh_all or any(fresh_pulse.values()):
+            if fresh_all or fresh_mini or any(fresh_pulse.values()):
                 used_models = use_latest_models(bot, key_pools, notes)
                 bot.team_models = {**bot.team_models, **used_models}
                 if _probe_providers(bot, key_pools, guard, notes):
                     exit_code = max(exit_code, EXIT_BUDGET)
                 entered = [name for name, switch in (("MiniBench", "MINIBENCH_ENABLED"), ("Market Pulse", "MARKET_PULSE_ENABLED")) if _enabled(switch)]
                 windows = seasons.windows(client, entered)
-                cost = _plan_team(bot, guard, windows, len(fresh_all) + len(fresh_pulse["final"]), notes) if level == "ok" else 0.0
+                if level == "ok":
+                    main_plan, mini_plan = _team_plans(guard, windows, len(fresh_all) + len(fresh_pulse["final"]), len(fresh_mini))
+                    cost = _set_team(bot, main_plan, notes)
             if fresh_all:
                 selected = _plan_tournament_run(bot, guard, pace, level, fresh_all, notes, cost)
                 for q in selected:
@@ -1746,6 +1765,13 @@ def run(run_mode: str) -> int:
                     expected.update({question_key(q): str(q.page_url) for q in selected})
                     replaced.update(question_key(q) for q in selected)
                     forecast_reports += reports
+            if fresh_mini and level == "ok" and mini_plan is None:
+                notes.append(f"MiniBench skipped: the rest of this month's budget is kept for the larger competitions ({len(fresh_mini)} question(s))")
+            elif fresh_mini:
+                cost = _set_team(bot, mini_plan, notes) if level == "ok" else 0.0
+                selected = _plan_tournament_run(bot, guard, pace, level, fresh_mini, notes, cost)
+                expected.update({question_key(q): str(q.page_url) for q in selected})
+                forecast_reports += asyncio.run(bot.forecast_questions(selected, return_exceptions=True))
             if expected:
                 still_missing = []
                 for _label, tournament_id in targets:
@@ -1768,7 +1794,7 @@ def run(run_mode: str) -> int:
             notes.append(f"Bot Testing Area: open={len(questions)}")
             only = {int(x) for x in os.getenv("TEST_POSTS", "").replace(" ", "").split(",") if x}
             questions = [q for q in questions if not only or q.id_of_post in only][:int(os.getenv("TEST_LIMIT", "").strip() or 1000)]
-            _plan_team(bot, guard, [], len(questions), notes)
+            _set_team(bot, _team_plans(guard, [], len(questions))[0], notes)
             run_started = datetime.now(timezone.utc)
             forecast_reports = asyncio.run(bot.forecast_questions(questions, return_exceptions=True))
             submitted = {k for k, v in guard.questions.items() if v["status"] == "submitted"}

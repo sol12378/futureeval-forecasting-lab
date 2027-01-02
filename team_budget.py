@@ -13,11 +13,12 @@ from datetime import datetime, timedelta, timezone
 from budget_guard import LedgerError, _iter_records, current_month, previous_month
 
 # Questions opening per day (ledger, 21 Nov to 30 Dec 2026: season 4.0; MiniBench 59 a round; Market Pulse 65 a quarter).
-RATES = {"FutureEval": 4.0, "MiniBench": 4.5, "Market Pulse": 0.75}
+RATES = {"FutureEval": 4.0, "MiniBench": 4.5, "Market Pulse": 0.75, "ACX": 0.0}  # ACX opens all at once
 # First estimates; from the pilot of 2 January 2027 (7 test questions).
 PRIOR = {"classic_claude": 0.75, "classic_gpt": 0.36, "claude_agent": 0.52, "gpt_agent": 0.30, "referee": 0.24}
 PRIOR_WEIGHT = 5  # the estimates above count like this many measurements
 MAX_CLAUDE_AGENTS, MAX_GPT_AGENTS = 5, 3
+MAIN_TARGET = (3, 1)  # agents the competitions with real prizes get before MiniBench may use any
 REFEREE_FROM = 2  # agents needed before a referee has something to settle
 
 
@@ -61,22 +62,39 @@ def expected_questions(windows: list[tuple[str, datetime | None, datetime | None
     return max(total, 1.0)
 
 
-def decide(remaining: dict[str, float], questions: float, costs: dict[str, float]) -> Plan:
+def decide(remaining: dict[str, float], questions: float, costs: dict[str, float],
+           most: tuple[int, int] = (MAX_CLAUDE_AGENTS, MAX_GPT_AGENTS), label: str = "Team pacing") -> Plan:
     allowance = {p: max(v, 0.0) / questions for p, v in remaining.items()}
     gpt = int((allowance["openai"] - costs["classic_gpt"]) / costs["gpt_agent"] + 1e-9)
-    gpt = min(max(gpt, 0), MAX_GPT_AGENTS)
+    gpt = min(max(gpt, 0), most[1])
     claude, referee, spare = 0, False, allowance["anthropic"] - costs["classic_claude"]
-    for n in range(MAX_CLAUDE_AGENTS + 1):
+    for n in range(most[0] + 1):
         with_referee = n + gpt >= REFEREE_FROM and n > 0
         if n * costs["claude_agent"] + (costs["referee"] if with_referee else 0) <= spare + 1e-9:
             claude, referee = n, with_referee
     cost = {"anthropic": costs["classic_claude"] + claude * costs["claude_agent"] + (costs["referee"] if referee else 0),
             "openai": costs["classic_gpt"] + gpt * costs["gpt_agent"]}
-    note = (f"Team pacing: ~{questions:.0f} question(s) expected this month; Claude ${remaining['anthropic']:.2f} left "
+    note = (f"{label}: ~{questions:.0f} question(s) expected this month; Claude ${remaining['anthropic']:.2f} left "
             f"(${allowance['anthropic']:.2f} each), GPT ${remaining['openai']:.2f} left (${allowance['openai']:.2f} each) -> "
             f"{claude} Claude agent(s), {gpt} GPT agent(s), referee {'yes' if referee else 'no'}, "
             f"about ${sum(cost.values()):.2f} per question")
     return Plan(claude, gpt, referee, cost, note)
+
+
+def split(remaining: dict[str, float], main: float, mini: float, costs: dict[str, float]) -> tuple[Plan, Plan | None]:
+    """Plans for (everything else, MiniBench). MiniBench pays little, so it only gets what the others leave.
+
+    None for MiniBench: the month cannot even carry its plain forecasts next to those of the other competitions.
+    """
+    def without(questions: float, plan: Plan) -> dict[str, float]:
+        return {p: v - questions * plan.cost[p] for p, v in remaining.items()}
+
+    plain = fixed(0, 0, costs)
+    if remaining["anthropic"] < (main + mini) * plain.cost["anthropic"]:
+        return decide(remaining, main, costs), None
+    first = decide(without(mini, plain), main, costs, MAIN_TARGET)
+    second = decide(without(main, first), mini, costs, label="MiniBench pacing")
+    return decide(without(mini, second), main, costs), second
 
 
 def parse_fixed(raw: str) -> tuple[int, int] | None:

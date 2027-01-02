@@ -8,6 +8,7 @@ import numpy as np
 
 import market_history as mh
 import seasons
+import team_budget
 
 NOW = datetime(2027, 1, 10, 22, 30, tzinfo=timezone.utc)
 CLOSE = datetime(2027, 1, 11, 4, tzinfo=timezone.utc)
@@ -43,7 +44,7 @@ class EntryTests(unittest.TestCase):
         found = main.find_missed_pulse([q(1, False, "soon"), q(5, False, "later"), q(-3, False, "gone"), q(-3, True, "done"), q(-40, False, "old")], NOW, 24)
         self.assertEqual(found, ["soon", "gone"])
 
-    def run_live(self, **env):
+    def run_live(self, acx=(), **env):
         """The whole tournament run with a fake Metaculus and no model calls."""
         import os
         import tempfile
@@ -56,7 +57,7 @@ class EntryTests(unittest.TestCase):
             return SimpleNamespace(id_of_post=post, id_of_question=post, page_url=f"https://m/{post}", already_forecasted=False,
                                    close_time=now + timedelta(hours=hours), open_time=now - timedelta(hours=1))
 
-        boards = {33121: [q(1, 2)], "minibench": [q(2, 2)], 9: [q(3, 3), q(4, 100)]}
+        boards = {33121: [q(1, 2)], "minibench": [q(2, 2)], 9: [q(3, 3), q(4, 100)], 7: [q(5, 8000)]}
 
         class Client:
             CURRENT_AI_COMPETITION_ID, CURRENT_MINIBENCH_ID = 33121, "minibench"
@@ -77,6 +78,7 @@ class EntryTests(unittest.TestCase):
                 mock.patch.object(main, "MetaculusClient", Client), \
                 mock.patch.object(main.seasons, "running", return_value=([33121], "season", False)), \
                 mock.patch.object(main.seasons, "market_pulse", return_value=([9], "pulse")), \
+                mock.patch.object(main.seasons, "acx", return_value=(acx, "acx")), \
                 mock.patch.object(main.latest_models, "adopt", return_value=({}, {"anthropic": "anthropic/claude-opus-9-9"}, [])), \
                 mock.patch.object(main, "unpriced_models", return_value=[]), \
                 mock.patch.object(main, "_probe_providers", return_value=False), \
@@ -88,13 +90,22 @@ class EntryTests(unittest.TestCase):
     def test_live_run_gives_market_pulse_a_cheap_first_and_a_full_last_forecast(self):
         code, done = self.run_live()
         self.assertEqual(code, 0)
-        self.assertEqual(done, [(1, False, 2), (2, False, 2), (3, True, 0), (4, True, 0)])
+        self.assertEqual(done, [(1, False, 2), (3, True, 0), (4, True, 0), (2, False, 2)])  # MiniBench comes last
         self.assertEqual(self.teams[3], ("final", 8, 8))  # three questions, a whole budget: the largest team
         self.assertEqual(self.teams[4], ("initial", 0, 2))
 
     def test_each_tournament_has_its_switch(self):
         self.assertEqual([d[0] for d in self.run_live(MINIBENCH_ENABLED="false")[1]], [1, 3, 4])
         self.assertEqual([d[0] for d in self.run_live(MARKET_PULSE_ENABLED="false")[1]], [1, 2])
+
+    def test_acx_contest_is_forecast_in_full_before_minibench(self):
+        code, done = self.run_live(acx=[7])
+        self.assertEqual((code, [d[0] for d in done]), (0, [1, 5, 3, 4, 2]))
+        self.assertEqual(self.teams[5][1:], (8, 8))
+
+    def test_minibench_is_skipped_when_the_money_is_needed_elsewhere(self):
+        with mock.patch.object(team_budget, "split", lambda left, main, mini, costs: (team_budget.fixed(0, 0, costs), None)):
+            self.assertEqual([d[0] for d in self.run_live()[1]], [1, 3, 4])
 
 
 class CalculationTests(unittest.TestCase):

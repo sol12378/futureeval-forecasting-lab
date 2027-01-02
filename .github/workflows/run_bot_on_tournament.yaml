@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 50
     env:
       ENABLE_LIVE_FORECASTS: ${{ vars.ENABLE_LIVE_FORECASTS }}
+      ACX_ENABLED: ${{ vars.ACX_ENABLED }} # yearly ACX / Metaculus contest (empty = on)
       MINIBENCH_ENABLED: ${{ vars.MINIBENCH_ENABLED }} # false = skip, or a UTC window such as 2027-01-11..2027-01-22 (empty = on)
       MARKET_PULSE_ENABLED: ${{ vars.MARKET_PULSE_ENABLED }} # false = skip Market Pulse (empty = on)
       MODEL_AUTO_LATEST: ${{ vars.MODEL_AUTO_LATEST }} # false = stay on the pinned models (empty = newest Opus / Sol)

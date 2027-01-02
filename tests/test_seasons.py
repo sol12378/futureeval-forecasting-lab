@@ -49,6 +49,18 @@ class SeasonTests(unittest.TestCase):
         self.assertEqual((ids, alarm), ([33121], False))
         self.assertNotIn("abc", note)
 
+    def test_only_this_years_acx_contest_counts(self):
+        boards = [{"id": 1, "slug": "ACX2026", "start_date": "2026-01-01", "close_date": "2027-02-01"},
+                  {"id": 2, "slug": "ACX2027", "start_date": "2027-01-10", "close_date": "2028-01-01"},
+                  {"id": 3, "slug": "acx-questions", "start_date": None, "close_date": None}]
+        with mock.patch.object(seasons, "_projects", return_value=boards):
+            self.assertEqual(seasons.acx(None, at("2027-01-05"))[0], [])
+            self.assertEqual(seasons.acx(None, at("2027-01-11"))[0], [2])
+        with mock.patch.object(seasons, "_projects", side_effect=RuntimeError("token abc")):
+            ids, note = seasons.acx(None)
+        self.assertEqual(ids, [])
+        self.assertNotIn("abc", note)
+
 
 if __name__ == "__main__":
     unittest.main()

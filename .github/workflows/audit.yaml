@@ -23,6 +23,7 @@ jobs:
     env:
       # check_environment() requires at least one LLM key to be present; none is used here.
       AUDIT_HOURS: ${{ inputs.hours || '24' }}
+      ACX_ENABLED: ${{ vars.ACX_ENABLED }} # yearly ACX / Metaculus contest (empty = on)
       MINIBENCH_ENABLED: ${{ vars.MINIBENCH_ENABLED }}
       MARKET_PULSE_ENABLED: ${{ vars.MARKET_PULSE_ENABLED }}
       AUDIT_NOT_BEFORE: "2026-11-21T02:50:00Z" # live submission started here

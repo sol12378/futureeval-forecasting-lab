@@ -235,6 +235,17 @@ class PacingTests(unittest.TestCase):
         self.assertAlmostEqual(team_budget.expected_questions([season], 2, NOW), 2 + 7 * 4.0)
         self.assertEqual(team_budget.expected_questions([], 0, NOW), 1)
 
+    def test_minibench_only_gets_what_the_larger_competitions_leave(self):
+        costs = team_budget.PRIOR
+        for claude, gpt, main_n, mini_n in ((365, 88, 62, 125), (388, 97, 133, 126), (388, 97, 91, 140), (388, 97, 40, 0.5)):
+            first, second = team_budget.split({"anthropic": claude, "openai": gpt}, main_n, mini_n, costs)
+            self.assertGreaterEqual(first.claude, second.claude)
+            self.assertLessEqual(main_n * first.cost["anthropic"] + mini_n * second.cost["anthropic"], claude)
+            self.assertLessEqual(main_n * first.cost["openai"] + mini_n * second.cost["openai"], gpt)
+        first, second = team_budget.split({"anthropic": 120, "openai": 20}, 130, 120, costs)
+        self.assertIsNone(second)
+        self.assertEqual(first.claude, 0)
+
     def test_switch(self):
         self.assertEqual([team_budget.parse_fixed(x) for x in ("", "off", "2,1")], [None, (0, 0), (2, 1)])
         for bad in ("9,9", "x"):
