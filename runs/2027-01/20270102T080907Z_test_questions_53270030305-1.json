@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "run_id": "53270030305",
+  "run_attempt": "1",
+  "mode": "test_questions",
+  "started_at": "2027-01-02T08:06:39.195383+00:00",
+  "finished_at": "2027-01-02T08:09:07.719532+00:00",
+  "cost_usd": {
+    "anthropic": 4.778251,
+    "openai": 2.304195
+  },
+  "unknown_provider_cost_usd": 0.0,
+  "unpriced_calls": 0,
+  "research_failures": 0,
+  "asknews_calls": 0,
+  "key_slot": {
+    "anthropic": 1,
+    "openai": 2
+  },
+  "cost_by_key_slot": {
+    "anthropic": {
+      "1": 4.778251
+    },
+    "openai": {
+      "2": 2.304195
+    }
+  },
+  "questions": [
+    {
+      "key": "47236:47482",
+      "url": "https://www.metaculus.com/questions/47236",
+      "status": "submitted",
+      "method": "blend",
+      "agents": 4
+    },
+    {
+      "key": "47237:47483",
+      "url": "https://www.metaculus.com/questions/47237",
+      "status": "submitted",
+      "method": "blend",
+      "agents": 4
+    },
+    {
+      "key": "47238:47484",
+      "url": "https://www.metaculus.com/questions/47238",
+      "status": "submitted",
+      "method": "blend",
+      "agents": 4
+    }
+  ],
+  "models": {
+    "forecaster": "anthropic/claude-opus-5-6",
+    "parser": "openai/gpt-6.2-sol"
+  },
+  "keys_switched_from": {
+    "anthropic": [],
+    "openai": []
+  },
+  "asknews": true,
+  "predictions_per_report": 8,
+  "forecaster_plan": [
+    "claude",
+    "claude",
+    "claude",
+    "claude",
+    "gpt",
+    "gpt",
+    "gpt",
+    "gpt"
+  ],
+  "research_sources": [
+    "claude_web",
+    "gpt_web",
+    "tavily",
+    "exa",
+    "markets",
+    "data",
+    "resolution_pages"
+  ],
+  "team": {
+    "claude": 2,
+    "gpt": 2,
+    "submit": "blend",
+    "costs": {
+      "claude_agent": [
+        6,
+        1.8567
+      ],
+      "gpt_agent": [
+        6,
+        1.1422
+      ],
+      "referee": [
+        3,
+        0.7558
+      ]
+    }
+  },
+  "pace": {
+    "passes": 0,
+    "paced": false
+  },
+  "notes": [
+    "Bot Testing Area: open=9",
+    "Agent team fixed at 2 Claude, 2 GPT",
+    "VERIFIED on Metaculus: https://www.metaculus.com/questions/47238 (my latest forecast at 2027-01-02T08:08:48.391086+00:00)",
+    "VERIFIED on Metaculus: https://www.metaculus.com/questions/47237 (my latest forecast at 2027-01-02T08:08:29.781484+00:00)",
+    "VERIFIED on Metaculus: https://www.metaculus.com/questions/47236 (my latest forecast at 2027-01-02T08:08:08.661400+00:00)"
+  ]
+}
