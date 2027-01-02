@@ -42,6 +42,9 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 TIMEOUT = httpx.Timeout(25.0, connect=10.0)
 
 
+logger = logging.getLogger(__name__)
+
+
 class SourceError(RuntimeError):
     """HTTP failure with the URL (and any key in it) stripped."""
 
@@ -155,6 +158,7 @@ async def asknews(question_text: str, reserve: Callable[[int], bool] = lambda _c
         except SourceError as exc:  # HTTP error: not billed
             release(credits)
             failure = exc
+            logger.warning("AskNews search over %d hours refused: %s", hours, exc)
     if failure and not found:
         raise failure
     articles = sorted(found.values(), key=lambda a: a.get("pub_date") or "", reverse=True)

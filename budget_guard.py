@@ -45,8 +45,8 @@ DEFAULT_HARD_RATIO = 0.90
 # The full ensemble costs ~$1/question; MiniBench can open ~10 questions at once.
 DEFAULT_RUN_COST_CAP_USD = 30.0
 # AskNews Pro: 500 credits a month included, then $0.02 per credit from the prepaid wallet ($14.88 on 2027-01-02;
-# the API stops when it is empty). 650 a month makes the wallet last through the four months of Pro access.
-DEFAULT_ASKNEWS_MONTHLY_CREDITS = 650
+# the API stops when it is empty). Stay within the included credits.
+DEFAULT_ASKNEWS_MONTHLY_CREDITS = 500
 # Charged when litellm cannot price a call (unknown model, missing usage).
 UNPRICED_CALL_CHARGE_USD = 0.50
 

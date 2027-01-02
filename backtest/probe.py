@@ -23,9 +23,9 @@ CALLS = [
 
 
 async def main() -> None:
-    if os.getenv("ASKNEWS_API_KEY"):  # one 1-credit search; counts only, the articles are licensed
+    if os.getenv("ASKNEWS_API_KEY"):  # one search of each kind, 6 credits; counts only, the articles are licensed
         try:
-            text = await research_sources.asknews("Will the US Federal Reserve cut interest rates in January 2027?", lambda credits: credits == 1)
+            text = await research_sources.asknews("Will the US Federal Reserve cut interest rates in January 2027?")
             print(f"AskNews: ok, {len(text.splitlines())} articles, newest {text[2:20]}, {len(text)} chars")
         except Exception as exc:  # noqa: BLE001
             print(f"AskNews: FAILED {type(exc).__name__} {exc}")
