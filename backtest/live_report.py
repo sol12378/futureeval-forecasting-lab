@@ -125,7 +125,9 @@ def check_post(post_id: int) -> str:
     found = [r for c in private if (r := method_record.parse(c.text))]
     leaked = sum(method_record.parse(c.text) is not None for c in public)
     names = sorted(found[0]["variants"]) if found else []
-    return f"post {post_id}: {len(private)} private comment(s), {len(found)} with a record, {leaked} record(s) in public comments; variants {names}"
+    views = {name: sorted(v) for name, v in ((found[0].get("views") or {}) if found else {}).items()}
+    return (f"post {post_id}: {len(private)} private comment(s), {len(found)} with a record, {leaked} record(s) in public comments; variants {names}; "
+            f"agents {found[0].get('agent_method') if found else None}, partial forecasts {views}")
 
 
 def main() -> None:
