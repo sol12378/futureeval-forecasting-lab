@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 import os
 import tempfile
 import unittest
@@ -312,6 +313,15 @@ class ReportTests(unittest.TestCase):
         rows = self.rows(3, .5, .6)
         rows[0]["standing_values"] = [0.1, 0.9]
         self.assertIn("除外 1問", live_report.report(rows))
+
+    def test_smaller_teams_are_scored_against_the_whole(self):
+        rows = self.rows(2, .5, .6)
+        rows[0]["record"]["variants"].update(claude_agent_1=.4, claude_agent_2=.6, gpt_agent_1=.8)
+        sizes = live_report.head_count(rows)  # the second question has no agents
+        self.assertEqual({k: n for k, (n, _gain) in sizes.items()}, {1: 1, 2: 1})
+        self.assertAlmostEqual(sizes[1][1], 100 * (math.log(.4) + math.log(.6) + math.log(.8) - 3 * math.log(.6)) / 3, places=1)
+        self.assertIn("人数", live_report.report(rows))
+        self.assertNotIn("人数", live_report.report(self.rows(2, .5, .6)))
 
     def test_range_hit(self):
         row = {"type": "numeric", "resolution": "50", "scaling": {"range_min": 0, "range_max": 100, "zero_point": None}}

@@ -8,10 +8,12 @@ resolved questions are read.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import statistics
 
+import agentic
 from backtest import scoring
 
 BASELINE = "classic"
@@ -75,6 +77,29 @@ def table(groups: dict[str, list[dict]], names: list[str]) -> list[str]:
     return lines
 
 
+def _median(row: dict, forecasts: list):
+    if row["type"] == "binary":
+        return statistics.median(forecasts)
+    middle = [statistics.median(values) for values in zip(*forecasts)]
+    return agentic.normalise(middle) if row["type"] == "multiple_choice" else middle
+
+
+def head_count(rows: list[dict]) -> dict[int, tuple[int, float]]:
+    """Would fewer agents do? For each smaller team: (questions, mean score against the whole team).
+
+    Every possible smaller team is scored, so the result does not hang on which agent happened to be left out.
+    """
+    gains: dict[int, list[float]] = {}
+    for row in rows:
+        variants = row["record"]["variants"]
+        agents = [v for name, v in variants.items() if name.startswith(("claude_agent", "gpt_agent")) and v is not None]
+        whole = _median(row, agents) if len(agents) > 1 else None
+        for size in range(1, len(agents)):
+            teams = itertools.combinations(agents, size)
+            gains.setdefault(size, []).append(statistics.fmean(scoring.delta(row, _median(row, list(team)), whole) for team in teams))
+    return {size: (len(values), statistics.fmean(values)) for size, values in sorted(gains.items())}
+
+
 def report(rows: list[dict]) -> str:
     good = [r for r in usable(rows) if not mismatch(r)]
     skipped = len(usable(rows)) - len(good)
@@ -107,6 +132,10 @@ def report(rows: list[dict]) -> str:
             runs.setdefault(a["name"], []).append(a)
     for name, entries in sorted(runs.items()):
         lines.append(f"- {name}: 平均 ${statistics.fmean(e['cost'] for e in entries):.2f}、失敗 {sum(bool(e.get('error')) for e in entries)}/{len(entries)}回")
+    sizes = head_count(good)
+    if sizes:
+        lines += ["", "## 調査エージェントの人数（全員の中央値との差。0に近ければ減らしても同じ）", ""]
+        lines += [f"- {size}人: {gain:+.1f}点（{n}問）" for size, (n, gain) in sizes.items()]
     worst = sorted(zip(scored, good), key=lambda x: x[0]["submitted"])[:8]
     lines += ["", "## 失点の大きい問題（次の改善の材料）", ""]
     lines += [f"- {s['submitted']:.0f}点（旧 {s.get('classic', float('nan')):.0f}、新 {s.get('team', float('nan')):.0f}）{r['title'][:110]}" for s, r in worst]
