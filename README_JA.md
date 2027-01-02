@@ -115,9 +115,37 @@ GitHub Actionsのジョブが失敗すると、リポジトリ所有者にメー
 | `Forecast on new AI tournament questions` | 本番。FutureEval本大会とMiniBenchの新着問題を予測・提出 |
 | `Coverage audit` | スケジューラの各リレーの開始時に実行。公開から60分以上たっても予測していない問題があれば失敗（メール通知） |
 | `Research sources self-check` | 手動。Tavily/Exa/予測市場/FRED/CoinGeckoの疎通と内容を固定の質問で確認 |
+| `Score the methods` | 毎週月曜（スケジューラが起動）と手動。記録した方式ごとの実測スコアを比べる |
 | `Test Bot` | 手動。Bot Testing Areaで予測（`plan`/`research`を指定して構成を試せる） |
 
-予測の構成（既定）：リサーチは Claude Web検索・GPT Web検索・Tavily・Exa・予測市場・公式データ（FRED/CoinGecko）・解決基準ページの直接読み込み（Jina Reader、公開IPのみ）を並列実行し、その後 GPT が不足・古い・矛盾する事実を追加検索で補う（`RESEARCH_GAP_FILL`、既定 true）。予測は Claude Opus 5.5（effort=xhigh）×4 と GPT-6.2 Sol（reasoning=high）×4 の中央値（`FORECASTER_PLAN` は最大9）。数値・日付問題は13パーセンタイル（2.5〜97.5）、失点防止の注意書き、多肢選択の最低1%を適用。
+予測の構成（既定）：リサーチは Claude Web検索・GPT Web検索・Tavily・Exa・予測市場・公式データ（FRED/CoinGecko）・解決基準ページの直接読み込み（Jina Reader、公開IPのみ）を並列実行し、その後 GPT が不足・古い・矛盾する事実を追加検索で補う（`RESEARCH_GAP_FILL`、既定 true）。予測は Claude Opus 5.6（effort=xhigh）×4 と GPT-6.2 Sol（reasoning=high）×4 の中央値（`FORECASTER_PLAN` は最大9）。数値・日付問題は13パーセンタイル（2.5〜97.5）、失点防止の注意書き、多肢選択の最低1%を適用。
+
+## 2つの方式を同時に動かす（2027-01-02〜）
+
+全問で、同じ時点・同じ共有資料を使って2つの方式を動かす。
+
+| 方式 | 中身 |
+|---|---|
+| 旧方式（`classic`） | 共有の調査資料を読んだ Claude 4本と GPT 4本の中央値 |
+| 新方式（`team`） | 自分で検索・公式ページの確認・計算をするエージェント（`live_agents.py`）。1人おきに共有資料を見せず、同じ誤りに引きずられないようにする。最後に点検役の Claude が条件の読み違いと直近の変化を確かめる |
+
+- 提出する値は Variable `SUBMIT_METHOD` で決める。`blend`（両方の平均、既定）、`team`、`classic`。片方が失敗したら、もう片方を提出する。
+- エージェントの人数は `team_budget.py` が毎回、今月の残額と残り問題数の見込みから決める。Variable `AGENT_TEAM` で固定もできる（例 `2,1` は Claude 2人と GPT 1人、`off` は新方式なし、空は自動）。
+- 片方の会社の予算や残高が尽きたら、もう片方だけで予測と提出を続ける。両方が尽きたら止まる。残高切れは実行の失敗（メール通知）として知らせる。
+- Market Pulse は公開直後に簡単な予測を出し（出し忘れの保険）、締切前6時間に本予測で置き換える。本予測が出ないまま締め切られたら Coverage audit が失敗する。
+
+### 効果の測り方
+
+1. 各方式・各エージェントの予測を、自分だけに見えるコメント（Metaculus）に機械可読の形で残す（`method_record.py`）。公開中の問題の予測は、この公開リポジトリにも Actions の成果物にも置かない。
+2. 結果が出たら `Score the methods`（`method_scores.yaml`、毎週月曜に自動、手動も可）が、同じ問題での方式ごとの点差を計算する。大会別、形式別、90%区間、幅の当たり具合、費用、失点の大きい問題も出る。
+3. 判定は旧方式と新方式の1組だけで行う。基準は実測の前に固定した: 60問以上で、平均 +2点以上かつ上回る確率80%以上なら `SUBMIT_METHOD=team`。平均が0点未満なら `classic` と `AGENT_TEAM=off`。その間は `blend` のまま次の60問で再判定。
+
+### 次の改善を試す手順
+
+1. 「失点の大きい問題」から原因を1つ選び、直し方と採用基準を先に書く。
+2. 変更を `agentic-v2` に入れ、`Test Bot`（`team`、`limit` を指定）で動作と費用を確かめる。
+3. 新しい案を別名の予測として記録に加え、提出はそのままにして本番の問題で比べる。
+4. 60問たまったら `Score the methods` の結果で決める。結果を見てから基準を変えない。
 
 ## 過去問での検証（2026-12-16）
 
@@ -163,8 +191,8 @@ GitHub Actionsのジョブが失敗すると、リポジトリ所有者にメー
 
 ### 新シーズンの自動検出（2026-12-17〜）
 - `latest_models.py` が予測の直前に各社のモデル一覧を読み、同じ系列（Opus / Sol）の新しい版を使う。料金が分かり、単価が今の1.5倍以下で、試し呼び出しに成功したものだけを採用し、だめなら今のモデルを続ける。`MODEL_AUTO_LATEST=false` で固定。
-- Market Pulse（四半期ごと、Bot も賞金対象）は締切時点の予測だけが採点されるため、締切の6時間前から予測する。騰落率の差・金利・スプレッド・VIX 最大値の問題には、`market_history.py` が過去の値動きから計算した分布を資料に加える。
-- 大会ごとの停止スイッチ：`MINIBENCH_ENABLED=false`、`MARKET_PULSE_ENABLED=false`（未設定は参加）。
+- Market Pulse（四半期ごと、Bot も賞金対象）は締切時点の予測だけが採点されるため、締切前6時間に本予測を出す。騰落率の差・金利・スプレッド・VIX 最大値の問題には、`market_history.py` が過去の値動きから計算した分布を資料に加える。
+- 大会ごとの停止スイッチ：`MINIBENCH_ENABLED=false`、`MARKET_PULSE_ENABLED=false`（未設定は参加）。期間の指定もできる（例 `2027-01-11..2027-01-22`、UTC）。
 - `seasons.py` が Metaculus の大会一覧を毎回読み、開催中の FutureEval を自動で対象にする。一覧を読めないときはライブラリの固定番号を使う。
 - シーズン終了から5日たっても次の大会が見つからない場合は、Coverage audit が失敗してメールで知らせる。
 

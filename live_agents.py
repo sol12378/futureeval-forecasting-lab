@@ -62,13 +62,13 @@ class Arm:
     name: str
     provider: str  # anthropic | openai
     blind: bool = False
-    effort: str = "high"
+    effort: str = "xhigh"
 
 
 def team(claude: int, gpt: int) -> list[Arm]:
     """The first Claude agent reads the shared research, the second works blind, and so on in turn."""
     arms = [Arm(f"claude_agent_{i + 1}", "anthropic", blind=i % 2 == 1) for i in range(claude)]
-    return arms + [Arm(f"gpt_agent_{i + 1}", "openai", blind=i % 2 == 1, effort="medium") for i in range(gpt)]
+    return arms + [Arm(f"gpt_agent_{i + 1}", "openai", blind=i % 2 == 1, effort="high") for i in range(gpt)]
 
 
 def forecaster_prompt(question, research: str, blind: bool, now: datetime) -> str:
@@ -264,4 +264,4 @@ async def forecast(question, research: str, arm: Arm, model: str, pool=None, gua
 
 async def referee(question, research: str, results: list[AgentResult], model: str, pool=None, guard=None) -> AgentResult:
     return await run_arm(question, referee_prompt(question, research, results, datetime.now(timezone.utc)),
-                         Arm("referee", "anthropic"), model, pool, guard, REFEREE_ROUNDS, 8 * 60)
+                         Arm("referee", "anthropic", effort="high"), model, pool, guard, REFEREE_ROUNDS, 8 * 60)

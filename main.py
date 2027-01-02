@@ -1272,12 +1272,21 @@ def find_missed(questions, now: datetime, grace_minutes: int = 60) -> list[str]:
 
 
 def find_missed_pulse(questions, now: datetime, hours: int, soon_hours: float = 2.0) -> list[str]:
-    """Market Pulse questions that closed in the last `hours`, or close very soon, without our forecast."""
+    """Market Pulse questions that closed in the last `hours`, or close very soon, without our forecast.
+
+    A question that closed with only its cheap initial forecast is reported too: the final one did not happen.
+    """
     missed = []
     for q in questions:
         closes = getattr(q, "close_time", None)
         opened = getattr(q, "open_time", None)
-        if closes is None or q.already_forecasted or (opened is not None and opened > now):
+        if closes is None or (opened is not None and opened > now):
+            continue
+        if q.already_forecasted:
+            latest = _latest_my_forecast_time(q)
+            only_initial = latest is not None and latest < closes - timedelta(hours=seasons.MARKET_PULSE_HOURS)
+            if only_initial and now - timedelta(hours=hours) <= closes <= now:
+                missed.append(f"{q.page_url} (initial forecast only)")
             continue
         if now - timedelta(hours=hours) <= closes <= now + timedelta(hours=soon_hours):
             missed.append(str(q.page_url))

@@ -250,6 +250,14 @@ class PulseStageTests(unittest.TestCase):
         self.assertIsNone(stage(q(3, 1)))  # already updated in the last hours, even if the ledger lost it
 
 
+    def test_audit_reports_a_missing_final_forecast(self):
+        def q(name, last):
+            return NS(page_url=name, close_time=NOW - timedelta(hours=1), open_time=NOW - timedelta(days=5), already_forecasted=True,
+                      previous_forecasts=[NS(timestamp=NOW - timedelta(hours=last))])
+
+        self.assertEqual(main.find_missed_pulse([q("done", 3), q("first", 50)], NOW, 24), ["first (initial forecast only)"])
+
+
 class ReportTests(unittest.TestCase):
     def rows(self, n, classic, team):
         return [{"post_id": i, "question_id": i, "title": f"Q{i}", "type": "binary", "project": "spring", "resolution": "yes",

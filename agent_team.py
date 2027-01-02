@@ -239,6 +239,8 @@ class TeamMixin:
             entry[0], entry[1] = entry[0] + 1, round(entry[1] + a.cost, 4)
         failed = [f"{a.spec}:{a.error}" for a in team.agents if a.forecast is None]
         state["result"] = {"method": used, "agents": len([a for a in team.agents if a.forecast is not None]), "agents_failed": failed}
+        depth = ", ".join(f"{a.spec} {a.rounds}r/{len(a.tools)}t/${a.cost:.2f}" for a in [*team.agents, *([team.referee] if team.referee else [])])
+        print(f"agents for {question.page_url} (rounds/tool calls/cost): {depth or 'none'}")
         print(f"methods for {question.page_url}: submitted={used}, team={team.method}, "
               f"agents ok={len(team.agents) - len(failed)}/{len(team.agents)} {failed or ''}, classic forecasts={len(state['made'])}, "
               f"agents cost ${sum(a.cost for a in team.agents) + (team.referee.cost if team.referee else 0):.2f}")
