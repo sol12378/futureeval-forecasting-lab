@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "run_id": "53288198892",
+  "run_attempt": "1",
+  "mode": "test_questions",
+  "started_at": "2027-01-02T11:02:33.301481+00:00",
+  "finished_at": "2027-01-02T11:05:51.604231+00:00",
+  "cost_usd": {
+    "anthropic": 3.54858,
+    "openai": 2.230319
+  },
+  "unknown_provider_cost_usd": 0.0,
+  "unpriced_calls": 0,
+  "research_failures": 0,
+  "asknews_calls": 0,
+  "key_slot": {
+    "anthropic": 1,
+    "openai": 2
+  },
+  "cost_by_key_slot": {
+    "anthropic": {
+      "1": 3.54858
+    },
+    "openai": {
+      "2": 2.230319
+    }
+  },
+  "questions": [
+    {
+      "key": "47236:47482",
+      "url": "https://www.metaculus.com/questions/47236",
+      "status": "submitted",
+      "method": "blend",
+      "agents": 2
+    },
+    {
+      "key": "47237:47483",
+      "url": "https://www.metaculus.com/questions/47237",
+      "status": "submitted",
+      "method": "blend",
+      "agents": 2
+    },
+    {
+      "key": "47238:47484",
+      "url": "https://www.metaculus.com/questions/47238",
+      "status": "submitted",
+      "method": "blend",
+      "agents": 2
+    }
+  ],
+  "models": {
+    "forecaster": "anthropic/claude-opus-5-6",
+    "parser": "openai/gpt-6.2-sol"
+  },
+  "keys_switched_from": {
+    "anthropic": [],
+    "openai": []
+  },
+  "asknews": true,
+  "predictions_per_report": 2,
+  "forecaster_plan": [
+    "claude",
+    "gpt"
+  ],
+  "research_sources": [
+    "claude_web",
+    "gpt_web",
+    "tavily",
+    "exa",
+    "markets",
+    "data",
+    "resolution_pages"
+  ],
+  "team": {
+    "claude": 1,
+    "gpt": 1,
+    "submit": "blend",
+    "costs": {
+      "claude_agent": [
+        3,
+        1.427
+      ],
+      "gpt_agent": [
+        3,
+        1.2967
+      ],
+      "referee": [
+        3,
+        0.6824
+      ]
+    }
+  },
+  "pace": {
+    "passes": 0,
+    "paced": false
+  },
+  "notes": [
+    "Bot Testing Area: open=9",
+    "Agent team fixed at 1 Claude, 1 GPT",
+    "VERIFIED on Metaculus: https://www.metaculus.com/questions/47238 (my latest forecast at 2027-01-02T11:05:41.743219+00:00)",
+    "VERIFIED on Metaculus: https://www.metaculus.com/questions/47237 (my latest forecast at 2027-01-02T11:05:32.838657+00:00)",
+    "VERIFIED on Metaculus: https://www.metaculus.com/questions/47236 (my latest forecast at 2027-01-02T11:04:24.290097+00:00)"
+  ]
+}
